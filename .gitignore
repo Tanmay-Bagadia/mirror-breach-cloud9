@@ -1,0 +1,18 @@
+# Dependencies & Build
+node_modules/
+dist/
+
+# Environment & Secrets
+.env
+.env.*
+
+# OS & Temp Files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# Transient JetBrains IDE Caches (keep .idea/, .air/, .junie/ tracked)
+.idea/workspace.xml
+.idea/shelf/
+.idea/usage.statistics.xml
