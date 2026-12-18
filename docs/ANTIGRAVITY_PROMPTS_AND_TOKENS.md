@@ -1,16 +1,16 @@
-# Antigravity Prompts, Hydrogen/Neon Routing & Token-Efficiency Playbook
+# Antigravity Prompts, Neon/Hydrogen Routing & Token-Efficiency Playbook
 
-## 1. Strict Model & Mode Routing (Hydrogen & Neon ONLY — Never Flash)
-On your Google Pro account, **do not use Flash for anything**. Route strictly between **Hydrogen** (deep reasoning, math, multimodal visual matching) and **Neon** (fast, high-precision execution of tightly specified tasks), while offloading refactors and test passes to **JetBrains WebStorm + free JetBrains AI Ultimate (Air/Junie)**:
+## 1. Strict Model & Mode Routing (Neon & Hydrogen ONLY — Never Flash)
+On your Google Pro account, **do not use Flash for anything**, and **never drop Hydrogen below High for code**. Route strictly between **Neon** (flagship heavier reasoning/coding model) and **Hydrogen** (faster, half-price execution model), while offloading refactors and test passes to **JetBrains WebStorm + free JetBrains AI Ultimate (Air/Junie)**:
 
 | Milestone / Task | Antigravity Mode | Model | Why |
 | :--- | :--- | :--- | :--- |
-| **Milestone 0 (`docs/PLAN.md`)** | **Planning Mode** | **Hydrogen** | Locks exact file paths, TypeScript interfaces, and test assertions upfront so later turns never thrash. |
-| **Milestone 1 (Vite + TS + Vitest Scaffold)** | **Fast / Execution Mode** | **Neon** | Crisp, clean execution of well-defined scaffolding with minimal reasoning overhead. |
-| **Milestone 2 (Headless Engine, Ray-Cast, 30Hz Ghosts)** | **Planning → Execution** | **Hydrogen** | Hardest geometry/physics math (2D ray-cast wall occlusion, 120Hz accumulator, 30Hz ping-pong ghosts). |
-| **Milestone 3 (Canvas2D Renderer & Offscreen Bloom)** | **Execution Mode** | **Hydrogen** (initial visual match vs `docs/references/*.png`) → **Neon** (targeted tweaks) | Multimodal visual fidelity where it counts; fast surgical polish after. |
-| **Milestone 4 (Procedural Web Audio Synth)** | **Execution Mode** | **Neon** | Self-contained Web Audio API module with exact math already pinned in `canvas-math-synth`. |
-| **Milestone 5 (10-Foot HUD, Attract Mode, QR Card)** | **Execution Mode** | **Hydrogen** (1 layout pass with `frontend-design`) → **Neon** (polish/fixes) | Keeps UI razor-sharp with zero generic template bloat. |
+| **Milestone 0 (`docs/PLAN.md`)** | **Planning Mode** | **Neon (High)** | Highest architecture accuracy without xhigh token burn; locks exact file paths, TypeScript interfaces, and test assertions upfront. |
+| **Milestone 1 (Vite + TS + Vitest Scaffold)** | **Fast / Execution Mode** | **Hydrogen (High)** | Matches Neon Medium on Terminal-Bench at higher speed; never use Hydrogen Medium for code. |
+| **Milestone 2 (Headless Engine, Ray-Cast, 30Hz Ghosts)** | **Planning → Execution** | **Neon (High)** (use **Neon (xhigh)** only if stuck on a geometry/ray-cast edge case) | Hardest geometry/physics math (2D ray-cast wall occlusion, 120Hz accumulator, 30Hz ping-pong ghosts). |
+| **Milestone 3 (Canvas2D Renderer & Offscreen Bloom)** | **Execution Mode** | **Neon (High)** (1 initial visual-match pass vs `docs/references/*.png`) → **Hydrogen (High)** (iteration/tweaks) | Flagship visual fidelity for the initial reference match; fast half-price iteration after. |
+| **Milestone 4 (Procedural Web Audio Synth)** | **Execution Mode** | **Hydrogen (High)** | Self-contained Web Audio API module with exact math already pinned in `canvas-math-synth`. |
+| **Milestone 5 (10-Foot HUD, Attract Mode, QR Card)** | **Execution Mode** | **Hydrogen (High)** (escalate to **Neon (High)** only if layout/state bugs persist) | Fast execution with `frontend-design` + `game-superpowers` while reserving Neon for stubborn bugs. |
 | **Refactors, Profiling, Commits & Bonus** | **JetBrains WebStorm + Air/Junie** | **Free Hackathon JetBrains AI Ultimate** | Preserves your Google Pro quota AND builds genuine `.idea/` + `.air/`/`.junie/` evidence for Cloud9 Criterion #1 + $1,000 bonus. |
 
 ---
@@ -41,7 +41,7 @@ Every prompt below ends with this mandatory rule so you never have to manually s
 
 ## 4. Copy-Paste Milestone Prompts for Antigravity
 
-### Prompt 0 — Generate `docs/PLAN.md` *(Planning Mode · Hydrogen · Fresh Chat)*
+### Prompt 0 — Generate `docs/PLAN.md` *(Planning Mode · Neon (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md` and `docs/SPEC.md`. Use the `writing-plans` skill.
 Create `docs/PLAN.md` breaking MIRROR BREACH into 5 small, independently testable milestones (keep every source file focused and <= 250 lines):
@@ -55,7 +55,7 @@ Pin exact file paths, TypeScript interfaces, and concise verification commands (
 Before finishing, overwrite `docs/HANDOFF.md` (strictly <= 40 lines) with the completed milestone, key interfaces locked in `docs/PLAN.md`, and the exact entry instruction for Milestone 1.
 ```
 
-### Prompt 1 — Scaffold Repo *(Fast / Execution Mode · Neon · Fresh Chat)*
+### Prompt 1 — Scaffold Repo *(Fast / Execution Mode · Hydrogen (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md` and `docs/PLAN.md` Milestone 1 only.
 Initialize Vite + strict TypeScript + Vitest in the workspace root with minimal dependencies (zero heavy game engines). Add npm scripts `dev`, `build`, `typecheck`, and `test` (`vitest run --reporter=dot`).
@@ -63,7 +63,7 @@ Follow `verification-before-completion`: run `npm run typecheck && npm run build
 Before finishing, overwrite `docs/HANDOFF.md` (strictly <= 40 lines) with created files, verified command output, and the exact entry instruction for Milestone 2.
 ```
 
-### Prompt 2 — Headless Engine & Unit Tests *(Planning → Execution · Hydrogen · Fresh Chat)*
+### Prompt 2 — Headless Engine & Unit Tests *(Planning → Execution · Neon (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md`, `docs/SPEC.md` Sections 4, 5, and 7, and `docs/PLAN.md` Milestone 2.
 Implement the entire headless simulation under `src/engine/` (small modular files <= 250 lines each, zero DOM/Canvas dependencies).
@@ -77,7 +77,7 @@ Write and run all 5 Vitest suites under `tests/` (`npx vitest run --reporter=dot
 Before finishing, overwrite `docs/HANDOFF.md` (strictly <= 40 lines) with exported engine types/APIs, test pass counts, any tuned constants, and the exact entry instruction for Milestone 3.
 ```
 
-### Prompt 3 — Pure-Math Canvas2D Renderer *(Execution Mode · Hydrogen · Fresh Chat)*
+### Prompt 3 — Pure-Math Canvas2D Renderer *(Execution Mode · Neon (High) → Hydrogen (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md`, `docs/SPEC.md` Sections 3 & 5, and `docs/PLAN.md` Milestone 3.
 Inspect `docs/references/concept_round3_gameplay.png` and `docs/references/concept_rewind_transition.png`.
@@ -89,7 +89,7 @@ Verify once in the browser at 60 FPS with zero console errors, then run `npm run
 Before finishing, overwrite `docs/HANDOFF.md` (strictly <= 40 lines) with renderer modules, verified FPS/build status, and the exact entry instruction for Milestone 4.
 ```
 
-### Prompt 4 — Procedural Web Audio Synth *(Execution Mode · Neon · Fresh Chat)*
+### Prompt 4 — Procedural Web Audio Synth *(Execution Mode · Hydrogen (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md` and `docs/PLAN.md` Milestone 4.
 Use the `canvas-math-synth` skill to implement `src/audio/synth.ts` using pure Web Audio API (zero external audio files):
@@ -101,7 +101,7 @@ Wire into game events and run `npm run typecheck && npm run build`.
 Before finishing, overwrite `docs/HANDOFF.md` (strictly <= 40 lines) with audio module exports, verified build status, and the exact entry instruction for Milestone 5.
 ```
 
-### Prompt 5 — 10-Foot Booth HUD, Attract Mode & Viral Proof Card *(Execution Mode · Hydrogen → Neon · Fresh Chat)*
+### Prompt 5 — 10-Foot Booth HUD, Attract Mode & Viral Proof Card *(Execution Mode · Hydrogen (High) · Fresh Chat)*
 ```text
 Read `docs/HANDOFF.md`, `docs/SPEC.md` Section 6, and `docs/PLAN.md` Milestone 5.
 Use the `frontend-design` and `game-superpowers` skills to implement `src/ui/` matching the clean top HUD in `docs/references/concept_round3_gameplay.png`:

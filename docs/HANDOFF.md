@@ -22,4 +22,4 @@
 - **No blockers observed** during unpack or skill installation (`npx skills add`).
 
 ## Next Chat Entry Point
-- Open a fresh Antigravity chat in **Fast/Execution Mode with Neon**, read `docs/HANDOFF.md` + `docs/PLAN.md` (Milestone 1) + `docs/SPEC.md`, and execute **Milestone 1** (Tasks 1.1–1.2: `package.json`, `tsconfig.json`, `vitest.config.ts`, `src/engine/types.ts`, `rng.ts`, `arena.ts`, `tests/rotation.test.ts`, `tests/seed.test.ts`) verified by `npx vitest run --reporter=dot`.
+- Open a fresh Antigravity chat in **Fast/Execution Mode with Hydrogen (High)** (never Hydrogen Medium for code; reserve **Neon (High)** for planning, Milestone 2 physics/ray-cast, and Milestone 3's initial visual match), read `docs/HANDOFF.md` + `docs/PLAN.md` (Milestone 1) + `docs/SPEC.md`, and execute **Milestone 1** (Tasks 1.1–1.2: `package.json`, `tsconfig.json`, `vitest.config.ts`, `src/engine/types.ts`, `rng.ts`, `arena.ts`, `tests/rotation.test.ts`, `tests/seed.test.ts`) verified by `npx vitest run --reporter=dot`.
