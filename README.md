@@ -2,11 +2,15 @@
 
 A 60-second top-down 2D stealth heist where every cleared round rewinds into an autonomous laser-cone patrol ghost of your own path.
 
-**[Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)** · **[Read our Best AI-Powered Workflow Story](docs/AI_SHOWCASE.md)**
+**[Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)** · **[Open the booth board](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?mode=board)** · **[Read our Best AI-Powered Workflow Story](docs/AI_SHOWCASE.md)**
+
+The live demo opens in **R2/4**. Watch `GHOST 01` patrol the dotted route while the blue player chases the gold Core. Take over and you start fresh in **R1/4**, with no ghosts.
 
 ![Gameplay replay: the blue player moves through the vault, dashes and restarts](docs/media/gameplay-demo.gif)
 
 **Cloud9 × JetBrains: Sky's The Limit 2026** · Category 3: Event Mini Game · [MIT License](LICENSE)
+
+Hardened in **JetBrains WebStorm + JetBrains Air / Junie**. Follow the [engineering plans](.junie/plans/) from failing tests to [measured browser results](docs/AI_SHOWCASE.md).
 
 ## How to Play / Controls
 
@@ -14,33 +18,42 @@ A 60-second top-down 2D stealth heist where every cleared round rewinds into an 
 2. **Leave yourself a way back.** Your route rewinds in 0.6 seconds, then patrols back and forth. Hide behind pillars or Phase Dash through a laser cone. By round four, you're dodging three past versions of yourself.
 3. **Clear all four rounds** to double your banked score. Chase the hourly booth record, then scan the Proof Card to take your result with you.
 
-| Keyboard | Action |
-| --- | --- |
-| `Space` or any movement key | Start from the live demo |
-| `WASD` or arrow keys | Move |
-| `Space` or `Shift` | Phase Dash during a run |
-| `R` / `M` | Restart / toggle audio |
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Start from the demo | `Space` or move | `A`, `RB`, `RT` or move |
+| Move | `WASD` or arrows | Left stick or D-pad |
+| Phase Dash | `Space` or `Shift` | `A`, `RB` or `RT` (press again to dash) |
+| Restart | `R` | `Y` or `Start` |
+| Toggle audio | `M` | Use the Audio button |
 
-Play on a desktop or booth keyboard. Phones can view a shared result without starting a run.
+Connect a controller on desktop and press a button to let the browser detect it. Look for `GAMEPAD READY`. Use the keyboard to enter initials. On phones, `WATCH LIVE DEMO` dismisses the shared snapshot without enabling touch play.
+
+## Second-monitor booth setup
+
+Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<code>?mode=board</code>](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?mode=board) in separate windows **on the same origin and browser profile**. Move the board to the second screen and enter browser fullscreen. Save three initials after a qualifying run: the newest entry lights up, even if it isn't first.
+
+`BroadcastChannel('mirror-breach-booth')` tells the display to reload the saved Top 5. Browser storage events work independently as a fallback. Standings rotate with the UTC hour; no server, account or cross-device sync is involved.
+
+![Live booth leaderboard with C9X highlighted after saving 7,949 points](docs/media/board-1080p.png)
 
 ## Visual Tour
 
 | Attract mode · 1080p | Inside the vault · 1080p |
 | --- | --- |
-| ![Live demo with a graze, a shard pickup and the hourly Top 5](docs/media/attract-1080p.png) | ![Blue player approaching the gold Core while a pillar blocks the red cone](docs/media/gameplay-1080p.png) |
+| ![First frame of round two with a live ghost cone, gold Core and hourly Top 5](docs/media/attract-1080p.png) | ![Blue player approaching the gold Core while a pillar blocks the red cone](docs/media/gameplay-1080p.png) |
 | The Daylight Architectural Blueprint style puts the live demo and booth leaderboard on a bright drafting grid. | Canvas 2D clips the hatched laser cone at the pillar. Hard edges keep cover legible with zero `shadowBlur`. |
 
 | Proof Card · 1280×720 | Shared result · 390×844 |
 | --- | --- |
-| ![300-point run with initials, run history, Retry and live QR code visible](docs/media/proof-card-720p.png) | <img src="docs/media/mobile-shared-qr.png" width="155" alt="Read-only mobile snapshot of the same 300-point run"> |
-| **Try the live QR handoff:** scan the code or [open the result](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-14&score=300&rounds=0&grazes=0). | The same 300 points appear in a read-only snapshot, separate from the booth leaderboard. |
+| ![Two cleared rounds, 11.3 seconds left in R3, initials, Retry and QR code](docs/media/proof-card-720p.png) | <img src="docs/media/mobile-shared-qr.png" width="155" alt="7,949-point read-only phone snapshot with Watch Live Demo"> |
+| **Try the QR handoff:** scan the code or [open the result](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-00&score=7949&rounds=2&grazes=2). | The same 7,949 points, two clears and two grazes travel in the URL. Opening it never writes a booth score. |
 
 ## Engineering Highlights
 
 - **120 Hz headless simulation.** Fixed ticks govern movement and detection. Ghosts replay 30 Hz path samples, and an hourly seed gives booth rivals the same vault.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **145 Vitest unit tests across 13 files.** Coverage ranges from the exact timeout tick to where `Space` goes after a reset.
+- **177 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
 
 ## Local Development
 
@@ -58,10 +71,12 @@ Run `npm run relay` for type checking, tests, production build and guardrails. U
 ```text
 ├── src/
 │   ├── engine/          # Headless simulation, ray casting and ghosts
+│   ├── input/           # Standard Gamepad API polling
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
-│   └── ui/              # HUD, leaderboard, Proof Card and QR encoder
-├── tests/               # 13 test files / 145 tests
+│   └── ui/              # HUD, second screen, standings, Proof Card and QR
+├── tests/               # 14 test files / 177 tests
+├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions
 └── docs/                # Spec, plan, handoff and AI workflow story

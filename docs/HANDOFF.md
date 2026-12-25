@@ -1,10 +1,13 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Submission Docs & Media Ready (Code Frozen)
-- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 13 test files / 145 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits.
-- **#20 DONE:** [README](../README.md) with [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/), gameplay GIF and four screenshots in `docs/media/` only.
-- **#21 DONE:** [AI Showcase](AI_SHOWCASE.md) with commit evidence and blind browser QA (7.5/10 → 8.5/10).
+- **Last Completed Milestone:** Final Code Freeze — Ready for Video & Devpost
+- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 14 test files / 177 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits.
+- **#20 DONE:** [README](../README.md) with [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/), gameplay GIF and five screenshots in `docs/media/` only.
+- **#21 DONE:** [AI Showcase](AI_SHOWCASE.md) with WebStorm + Junie [plans](../.junie/plans/), commit evidence and blind QA (7.5/10 → 8.5/10).
+- **Booth:** Demo opens in R2 with one live ghost; keyboard/gamepad starts fresh R1. `?mode=board` follows same-profile hourly scores via BroadcastChannel and storage events.
+- **Proof:** Shared clock rounding, filled clear diamonds, graze guidance, full pace bar, movement focus release and read-only mobile `WATCH LIVE DEMO`.
+- **Chrome:** 1080p first frame + independent board transports, 720p initials (75px below Retry), 1024px clock gap (36px), 390px touch (10px margins). QR and copied link match.
 
 ## Completed Milestones (M1–M5 + P0/P1 + Gameplay Upgrade + Visual-Overhaul)
 - **M1–M5:** Headless `120Hz` engine (`src/engine/`), zero-`shadowBlur` Canvas 2D renderer (`src/render/`), voice-capped pentatonic Web Audio (`src/audio/synth.ts`), `12vh` booth HUD + Proof Card + zero-dep ISO QR (`src/ui/`).
@@ -18,9 +21,9 @@
   - **Game Feel & Rewind (`src/render/effects.ts`, `renderer.ts`, `main.ts`):** Tiered `small`/`medium`/`large` feedback, summed-sine `trauma²` shake & shared-deadline `45ms` `HitStopController` decaying on `unscaledDt`, `easeOutBack` world-space popups (`PHASE GRAZE`, `CLOSE CALL +500`, `SHARD +300`), Chronos Rewind horizontal scanline slice-offsets + `3px` RGB chromatic split.
   - **Swiss Brutalist UI (`src/ui/hud.ts`, `proofCard.ts`, `qr.ts`, `styles.css`, `index.html`):** `#F7F4EE` cards, `#14171D` ink, `2px` solid borders, `#009EE2` CTAs, `#E62626` danger accents, `#FFFFFF`/`#14171D` QR block; bottom controls, `YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT` Attract hook, and demo-only score labels.
 
-## Passing Test Suites (`tests/` — 13 test files / 145 tests)
-- Engine: `seed.test.ts` (8), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (11), `ghost.test.ts` (6), `simulation.test.ts` (42).
-- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (10), `render-invariants.test.ts` (5, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (13), `ui.test.ts` (28), `main-input.test.ts` (11).
+## Passing Test Suites (`tests/` — 14 test files / 177 tests)
+- Engine: `seed.test.ts` (8), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (11), `ghost.test.ts` (6), `simulation.test.ts` (46).
+- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (10), `render-invariants.test.ts` (10, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (13), `ui.test.ts` (33), `main-input.test.ts` (20), `board.test.ts` (9).
 
 ## Locked Invariants & Gates (`npm run relay`)
 - Zero DOM/Canvas/Audio in `src/engine/`; zero `shadowBlur` in `src/render/` (AST guard + relay check).
