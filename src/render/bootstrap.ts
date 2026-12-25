@@ -10,6 +10,28 @@ export interface CanvasHandle {
   destroy: () => void;
 }
 
+export function watchDevicePixelRatio(onChange: () => void): () => void {
+  let media: MediaQueryList;
+  let stopped = false;
+
+  const arm = (): void => {
+    media = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    media.addEventListener('change', handleChange);
+  };
+  const handleChange = (): void => {
+    media.removeEventListener('change', handleChange);
+    if (stopped) return;
+    arm();
+    onChange();
+  };
+
+  arm();
+  return () => {
+    stopped = true;
+    media.removeEventListener('change', handleChange);
+  };
+}
+
 export function createCanvasBootstrap(canvas: HTMLCanvasElement): CanvasHandle {
   const ctx = canvas.getContext('2d');
   if (!ctx) {
@@ -47,6 +69,7 @@ export function createCanvasBootstrap(canvas: HTMLCanvasElement): CanvasHandle {
   };
 
   window.addEventListener('resize', resize);
+  const stopWatchingDpr = watchDevicePixelRatio(resize);
   resize();
 
   return {
@@ -56,6 +79,7 @@ export function createCanvasBootstrap(canvas: HTMLCanvasElement): CanvasHandle {
     clear,
     destroy: () => {
       window.removeEventListener('resize', resize);
+      stopWatchingDpr();
     },
   };
 }

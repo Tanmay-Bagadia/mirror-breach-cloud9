@@ -5,6 +5,7 @@ import {
   MAX_FRAME_DT,
   type InputState,
 } from './engine/types';
+import { watchDevicePixelRatio } from './render/bootstrap';
 import { CanvasRenderer } from './render/renderer';
 
 const canvas = document.getElementById('game');
@@ -21,6 +22,7 @@ const handleResize = (): void => {
 };
 handleResize();
 window.addEventListener('resize', handleResize);
+watchDevicePixelRatio(handleResize);
 
 const heldKeys = new Set<string>();
 let idleElapsedS = 0;

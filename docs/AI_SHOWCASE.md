@@ -22,3 +22,4 @@
 - **Branch / Commit:** `main` @ `9f12f30`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
 - **Tests:** Test Files  9 passed (9) | Tests  52 passed (52) | Duration  1.18s (transform 351ms, setup 0ms, collect 975ms, tests 1.13s, environment 1ms, prepare 245ms)
+- Audit caught that a display-DPR change could leave the canvas backing store stale without a viewport resize; added a re-arming resolution watcher to both resize paths.
