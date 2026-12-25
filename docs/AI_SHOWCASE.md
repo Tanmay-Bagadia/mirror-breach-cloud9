@@ -1,70 +1,44 @@
-# MIRROR BREACH — AI Workflow Showcase Log
+# MIRROR BREACH — Best AI-Powered Workflow Story
 
+**Cloud9 × JetBrains: Sky's The Limit 2026** · Category 3: Event Mini Game · [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) · [Visual Tour](../README.md#visual-tour)
 
-## M1 — 2026-12-25T08:28:05.800Z
-- **Branch / Commit:** `main` @ `ae7f3db`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 31/40 lines
-- **Tests:** Test Files  1 passed (1) | Tests  1 passed (1) | Duration  128ms (transform 11ms, setup 0ms, collect 9ms, tests 1ms, environment 0ms, prepare 25ms)
-- Review caught that `scripts/relay.mjs` only searched for the literal `ctx.shadowBlur` text, missing equivalent property accesses.
-- Hardened coverage with a TypeScript AST-based Vitest guard for renamed contexts, whitespace, and bracket access; verified RED→GREEN (2 files, 6 tests pass).
+## Executive Thesis
 
-## M2 — 2026-12-25T09:04:33.894Z
-- **Branch / Commit:** `main` @ `703b048`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
-- **Tests:** Test Files  8 passed (8) | Tests  37 passed (37)
+At tick 1,800, a 15-second round still had `2.1e-13s` left. Later, with 126 tests passing, a player at a 720p booth could still see the HUD crowd the game. An engine test could catch the first defect. It took a fresh pair of eyes and a real browser to catch the second.
 
-### M2 Red-Team Review — 2026-12-25 (8 test files / 45 tests)
-- Audit caught round-specific BFS retries changing the seed-selected pillar template; generation now retries placements against one template and keeps its fallback reachable.
-- Audit caught finite elapsed/duration ratios overflowing ghost phase arithmetic; playback now wraps elapsed time before interpolation to keep indexes and positions bounded.
-- Audit caught round time remaining positive by `2.1e-13s` at tick 1,800; simulation time now derives from the fixed-tick index.
+We gave each AI model the same spec, but gave the reviewer a different job: **show where the implementation breaks**. A failing test, a browser measurement or a reproducible input sequence decided what changed. A short handoff and a repeatable release gate let us switch tools without asking the next model to trust the previous conversation.
 
-## M3 — 2026-12-25T09:21:02.623Z
-- **Branch / Commit:** `main` @ `9f12f30`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
-- **Tests:** Test Files  9 passed (9) | Tests  52 passed (52) | Duration  1.18s (transform 351ms, setup 0ms, collect 975ms, tests 1.13s, environment 1ms, prepare 245ms)
-- Audit caught that a display-DPR change could leave the canvas backing store stale without a viewport resize; added a re-arming resolution watcher to both resize paths.
+## The Relay Architecture & Guardrails
 
-## M4 — 2026-12-25T09:31:19.696Z
-- **Branch / Commit:** `main` @ `3f32c9e`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
-- **Tests:** Test Files  11 passed (11) | Tests  62 passed (62) | Duration  1.18s (transform 330ms, setup 0ms, collect 1.25s, tests 1.12s, environment 1ms, prepare 311ms)
+1. **Specify the behavior.** [SPEC.md](SPEC.md) defines the game rules and engine boundaries. [PLAN.md](PLAN.md) breaks them into milestones. The [shared skills](../.agents/skills/) give agents the same Canvas, audio, TDD and verification instructions.
+2. **Prove the failure.** For a logic bug, write a Vitest regression, watch it fail for the expected reason, then make the smallest fix and rerun it (**RED → GREEN**). For layout, measure actual browser rectangles and scroll heights.
+3. **Pass the work forward.** [The relay script](../scripts/relay.mjs) runs `tsc --noEmit`, Vitest and `vite build`. Vitest includes a [TypeScript AST guard](../tests/render-invariants.test.ts) for `shadowBlur`; the script also scans for literal `ctx.shadowBlur` and rejects a [rolling handoff](HANDOFF.md) over 40 lines. The next agent starts with the baseline, constraints and next task.
 
-### M4 Audio Audit — 2026-12-25
-- **Relay:** 11 files / 63 tests PASS; `HANDOFF.md` 29/40 lines.
-- Audit caught transient oscillator, gain, and filter nodes remaining connected after scheduled sounds ended; source-ended handlers now disconnect each completed voice graph (RED→GREEN regression test).
+## Verifiable Multi-Model TDD Bug Catch Ledger
 
-## M5 — 2026-12-25T09:41:16.749Z
-- **Branch / Commit:** `main` @ `cd15a40`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 27/40 lines
-- **Tests:** Test Files  12 passed (12) | Tests  68 passed (68) | Duration  1.18s (transform 399ms, setup 0ms, collect 1.49s, tests 1.14s, environment 1ms, prepare 344ms)
+The early relay logs recorded the checkout **before** review. The links below point to the commits that actually changed the code and tests.
 
-## P0-Polish — 2026-12-25T10:04:37.348Z
-- **Branch / Commit:** `main` @ `ed06b79`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 35/40 lines
-- **Tests:** Test Files  12 passed (12) | Tests  79 passed (79) | Duration  2.68s (transform 596ms, setup 0ms, collect 1.56s, tests 2.62s, environment 1ms, prepare 469ms)
+| Review checkpoint | What failed or needed protection | Fix and test evidence |
+| --- | --- | --- |
+| M1 · `ae7f3db` | A literal search missed `other.shadowBlur` and bracket access. | [`2dd6a26`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/2dd6a2645a252a3e32f0677c0baac774ab175637) parses TypeScript and checks alternate spellings in `render-invariants.test.ts`. |
+| M2 · `703b048` | Placement retries could change the seeded layout, extreme elapsed times broke ghost interpolation, and the clock drifted by `2.1e-13s`. | [`9f12f30`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/9f12f303c8806b9cd12a85c699951a8206859561) keeps one layout, wraps time before interpolation and derives the clock from ticks. Seed, ghost and simulation tests cover all three. |
+| M3 · `9f12f30` | Moving between displays could change pixel density without firing a resize. | [`3f32c9e`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/3f32c9ed3534e59b2bea30919f851337321f219c) re-arms `matchMedia` after each DPR change; `dpr-watch.test.ts` exercises successive changes. |
+| M4 · `3f32c9e` | One-shot Web Audio nodes stayed connected after playback. | [`cd15a40`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/cd15a400710fd11b3124677c08132703a815d2db) disconnects each voice graph on `onended`; `audio.test.ts` checks cleanup. |
+| Gameplay upgrade | Phase Dash had to survive the rewind into a ghost while the Daylight Architectural Blueprint overhaul changed the visuals. | [`831a70b`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/831a70ba38fc02cd393afd29da8500495bdbd529) ships the redesign with simulation, ghost and render-helper coverage. |
+| Booth UX | Demo scores looked like player records, and gameplay shortcuts interfered with focused controls. | [`510aed1`](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/510aed1d04a8d9155cbf7298173a346d4a20a528) separates demo labels, leads with the ghost hook and tests keyboard focus and mobile QR guidance. |
 
-## P1-Polish — 2026-12-25T10:12:14.587Z
-- **Branch / Commit:** `main` @ `547d3bf`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 37/40 lines
-- **Tests:** Test Files  12 passed (12) | Tests  109 passed (109) | Duration  3.08s (transform 448ms, setup 0ms, collect 1.66s, tests 3.21s, environment 1ms, prepare 368ms)
+## Cross-Tool Blind QA Loop: The Breakout Finish
 
-## Gameplay-Upgrade — 2026-12-25T10:47:09.313Z
-- **Branch / Commit:** `main` @ `4b41702`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 31/40 lines
-- **Tests:** Test Files  12 passed (12) | Tests  117 passed (117) | Duration  3.39s (transform 457ms, setup 0ms, collect 1.65s, tests 3.54s, environment 1ms, prepare 351ms)
+**First blind playtest · 7.5/10.** Antigravity approached the game cold. At 1280×720 the HUD overflowed and overlapped `CORE`. At 390×844 the leaderboard clipped and a tap could launch a keyboard-only game. The Proof Card needed a share fallback and more idle time. Our fake DOM could check which words appeared, but not where they landed.
 
-## Visual-Overhaul — 2026-12-25T10:55:08.299Z
-- **Branch / Commit:** `main` @ `4b41702`
-- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 32/40 lines
-- **Tests:** Test Files  12 passed (12) | Tests  119 passed (119) | Duration  3.35s (transform 530ms, setup 0ms, collect 1.64s, tests 3.50s, environment 1ms, prepare 357ms)
+**Repair · 126 → 144 tests.** In JetBrains WebStorm, JetBrains Air / Junie (GPT-6.3 Astra, Eco mode) turned the reported behaviors into regression tests. Measuring headless Chrome via the Chrome DevTools Protocol (CDP) exposed two more defects: a later CSS rule overrode the 720p fix, and leaderboard scores clipped at 641px. [The patch](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/19a4d7edcabeea32e39c654ec90bc3ef4ea30f88) (`19a4d7e`) added 18 tests, `COPY LINK` and a 40-second run-card idle window.
 
-## Booth UX Audit — 2026-12-25
-- Replaced the top Attract instructions with the replay hook, kept key hints on the bottom bar, and labeled demo score/pace separately without false `NEW #1` claims during rewind.
-- Added coarse-pointer keyboard guidance to shared-result QR cards and corrected the empty-board hint to distinguish shards from the core-to-exit objective.
-- Kept Tab and focused controls out of gameplay hotkeys, clarified the supported Attract start keys, and verified the behaviors with RED→GREEN Vitest coverage.
+**Second blind Antigravity playtest · 8.5/10.** [The final polish](https://github.com/Tanmay-Bagadia/mirror-breach-cloud9/commit/45b1d1d87382189f6543ff3a90caa3d545c1bdb7) (`45b1d1d`) gave the 720p Proof Card 31px more clearance, separated clock and score near 1024px, and renamed the pickup `CORE SECURED`. Test 145 captured a small but costly input sequence: focus Audio, press `R`, then `Space`. Reset now releases focus so the player dashes instead of muting the game.
 
-## Cross-tool booth QA — 2026-12-25
-- A blind black-box browser playtest in Antigravity (7.5/10) found 720p HUD overflow and `CORE` overlap, `TOP 5 BOOTH` clipping at 390px, a mobile launch issue, and Proof Card sharing and idle-timeout gaps.
-- A WebStorm Junie Eco TDD pass added 18 regression tests, bringing the suite to 144 tests across 13 files.
-- A live viewport audit in headless Chrome via CDP caught two more CSS defects. We fixed a cascade override at 1280×720 and clipped leaderboard scores at 641px.
-- A second blind Antigravity audit (7.5/10 → 8.5/10) guided the final pre-freeze polish: 720p Proof Card fit, split-screen HUD spacing, reset focus, and `CORE SECURED` copy.
+**Independent finish.** We kept a three-track QA suite outside the game repository. Playwright passed three checks, including a real `COPY LINK` clipboard read and opening that URL in a `hasTouch: true` mobile context. The optional Midscene visual judge was skipped. `web-game-playtest` completed 16 steps and recorded the [replay](media/gameplay-demo.gif). A final blind check from an empty workspace confirmed the live QR handoff, zero console or network errors and zero overflow at the tested widths from 390px to 1920px.
+
+## Reproducibility & Tooling Takeaway
+
+Run `npm ci` followed by `npm run relay` to reproduce the frozen baseline: **13 test files / 145 tests**. Then try the focus sequence on the live build and scan the [720p Proof Card](media/proof-card-720p.png). Its QR decodes to the same URL Playwright copied. Compare the score and seed with the [390px snapshot](media/mobile-shared-qr.png).
+
+WebStorm and Junie made the bug repeatable. Chrome CDP made the layout measurable. The blind browser reviewer supplied the part neither could infer from a green suite: what a first-time player would actually try.

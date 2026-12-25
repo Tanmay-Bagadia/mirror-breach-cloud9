@@ -1,41 +1,69 @@
 # MIRROR BREACH
 
-[Play MIRROR BREACH](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)
+A 60-second top-down 2D stealth heist where every cleared round rewinds into an autonomous laser-cone patrol ghost of your own path.
 
-[MIT License](LICENSE)
+**[Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)** · **[Read our Best AI-Powered Workflow Story](docs/AI_SHOWCASE.md)**
 
-A 60-second, top-down 2D tactical stealth-heist mini-game built for **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 3: Event Mini Game).
+![Gameplay replay: the blue player moves through the vault, dashes and restarts](docs/media/gameplay-demo.gif)
 
-Every completed 15-second round rewinds in 0.6 seconds and transforms into an autonomous crimson security drone patrolling your exact recorded route with a wall-occluded laser cone. By Round 4, you are weaving through three simultaneous copies of your own earlier runs.
+**Cloud9 × JetBrains: Sky's The Limit 2026** · Category 3: Event Mini Game · [MIT License](LICENSE)
 
-## Running Locally
+## How to Play / Controls
+
+1. **Take the large gold Core and reach the exit.** You have 15 seconds per round. The small diamond shards are optional, worth 300 points each.
+2. **Leave yourself a way back.** Your route rewinds in 0.6 seconds, then patrols back and forth. Hide behind pillars or Phase Dash through a laser cone. By round four, you're dodging three past versions of yourself.
+3. **Clear all four rounds** to double your banked score. Chase the hourly booth record, then scan the Proof Card to take your result with you.
+
+| Keyboard | Action |
+| --- | --- |
+| `Space` or any movement key | Start from the live demo |
+| `WASD` or arrow keys | Move |
+| `Space` or `Shift` | Phase Dash during a run |
+| `R` / `M` | Restart / toggle audio |
+
+Play on a desktop or booth keyboard. Phones can view a shared result without starting a run.
+
+## Visual Tour
+
+| Attract mode · 1080p | Inside the vault · 1080p |
+| --- | --- |
+| ![Live demo with a graze, a shard pickup and the hourly Top 5](docs/media/attract-1080p.png) | ![Blue player approaching the gold Core while a pillar blocks the red cone](docs/media/gameplay-1080p.png) |
+| The Daylight Architectural Blueprint style puts the live demo and booth leaderboard on a bright drafting grid. | Canvas 2D clips the hatched laser cone at the pillar. Hard edges keep cover legible with zero `shadowBlur`. |
+
+| Proof Card · 1280×720 | Shared result · 390×844 |
+| --- | --- |
+| ![300-point run with initials, run history, Retry and live QR code visible](docs/media/proof-card-720p.png) | <img src="docs/media/mobile-shared-qr.png" width="155" alt="Read-only mobile snapshot of the same 300-point run"> |
+| **Try the live QR handoff:** scan the code or [open the result](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-14&score=300&rounds=0&grazes=0). | The same 300 points appear in a read-only snapshot, separate from the booth leaderboard. |
+
+## Engineering Highlights
+
+- **120 Hz headless simulation.** Fixed ticks govern movement and detection. Ghosts replay 30 Hz path samples, and an hourly seed gives booth rivals the same vault.
+- **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
+- **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
+- **145 Vitest unit tests across 13 files.** Coverage ranges from the exact timeout tick to where `Space` goes after a reset.
+
+## Local Development
+
 ```bash
 npm ci
 npm run dev
 ```
 
-## Core Mechanics
-- **4 Rounds × 15 Seconds:** Hard 60-second booth cap with 4-corner rotating spawns and exits.
-- **0.6s Tape Rewind:** Cleared paths flash white, rewind backward to origin, and lock in as persistent 30Hz ping-pong patrol drones.
-- **Risk-Reward Scoring:** Mandatory Data Cores spawn inside the contested central 60% zone, paired with high-risk multiplier shards, near-miss **Graze (`+x1`)** bonuses, speed multipliers, and a **×2 Full Breach** bonus.
-- **Booth-First UX:** 10-foot readable HUD, live `YOU vs #1 BOOTH` pace bar, `<50ms` instant `R` restart, idle Attract Mode, and an end-of-run QR proof card.
+Open the local URL printed by Vite. Use the [live build](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) for QR sharing; localhost links are intentionally disabled.
 
-## Technical Architecture
-Built **100% in pure math** with zero external sprite sheets, textures, or audio files:
-- **Stack:** Vite, TypeScript (strict mode), HTML5 Canvas 2D (`1280×720` logical viewport), Web Audio API procedural synth, and Vitest.
-- **Deterministic Headless Engine (`src/engine/`):** Decoupled `120Hz` fixed-timestep physics accumulator (`FIXED_DT = 1/120s`) cleanly separated from rendering and audio.
-- **2D Ray-Cast Visibility Polygons:** Every drone's 60° laser sight-cone is clipped against cover pillar segments using ray-vs-segment intersections—zero wall bleed.
-- **Zero-Blur 60–120 FPS Rendering (`src/render/`):** Pre-baked offscreen glow sprites and half-resolution additive bloom compositing (no `ctx.shadowBlur` in the render loop).
-- **Hourly Deterministic Vaults:** Curated cover layouts and core placements seeded via `Mulberry32` (`YYYY-MM-DD-HH`) so booth players compete on an identical map each hour.
+Run `npm run relay` for type checking, tests, production build and guardrails. Use `npm run preview` to serve the resulting `dist/`.
 
-## Project Structure
+## Repository Structure
+
 ```text
-├── docs/
-│   ├── SPEC.md             # Architecture, physics invariants & game design spec
-│   ├── PLAN.md             # Milestone breakdown & verification criteria
-│   ├── COMMIT_RULES.md     # Conventional Commits & repository hygiene
-│   └── references/         # Pure-math visual target concept frames
-├── .agents/skills/         # Custom Canvas2D + Web Audio engineering skill specs
-├── src/                    # (In progress) Headless engine, renderer, synth & HUD
-├── tests/                  # (In progress) Vitest geometry, ray-cast & hitbox invariants
-└── LICENSE                 # MIT License
+├── src/
+│   ├── engine/          # Headless simulation, ray casting and ghosts
+│   ├── render/          # Canvas 2D vault, actors and effects
+│   ├── audio/           # Web Audio synth
+│   └── ui/              # HUD, leaderboard, Proof Card and QR encoder
+├── tests/               # 13 test files / 145 tests
+├── scripts/relay.mjs    # Verification gate
+├── .agents/skills/      # Shared engineering and review instructions
+└── docs/                # Spec, plan, handoff and AI workflow story
+    └── media/           # README screenshots and replay only
+```

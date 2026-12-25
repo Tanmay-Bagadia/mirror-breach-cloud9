@@ -1,13 +1,14 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Pre-freeze booth polish (720p Proof Card fit, split-screen HUD spacing, reset focus, `CORE SECURED`).
-- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 13 test files / 145 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits | `HANDOFF.md` 32/40 lines.
-- **Next Entry Point:** Browser smoke check at 1280×720 / 1920×1080 + README/AI showcase curation (#20–#21) + deployment.
+- **Last Completed Milestone:** Submission Docs & Media Ready (Code Frozen)
+- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 13 test files / 145 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits.
+- **#20 DONE:** [README](../README.md) with [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/), gameplay GIF and four screenshots in `docs/media/` only.
+- **#21 DONE:** [AI Showcase](AI_SHOWCASE.md) with commit evidence and blind browser QA (7.5/10 → 8.5/10).
 
 ## Completed Milestones (M1–M5 + P0/P1 + Gameplay Upgrade + Visual-Overhaul)
 - **M1–M5:** Headless `120Hz` engine (`src/engine/`), zero-`shadowBlur` Canvas 2D renderer (`src/render/`), voice-capped pentatonic Web Audio (`src/audio/synth.ts`), `12vh` booth HUD + Proof Card + zero-dep ISO QR (`src/ui/`).
-- **P0 + P1 Polish (1–19 resolved; #20–#21 deferred):**
+- **P0 + P1 Polish (1–19 resolved):**
   - Read-only shared view, monotonic inactivity, `isAttract`, hourly rollover, ISO QR Rule 3, `renderAlpha`, `60s` cap, attract recovery across 24 seeds, first-time cues, tie-break parity, storage validation, initials gate, audio reset cancel, reserved banner strip, ghost name pills, stable QR resolution, `base: './'`.
 - **Gameplay Upgrade (5/5 complete):**
   - Empty vaults (`VAULT RECORD: UNCLAIMED`), Phase Dash (`Space`/`Shift`, `dashFrames` ghost replay, `PHASE GRAZE`), `120ms` lock-on grace + `CLOSE CALL`, `3` deterministic Risk Shards/round, 4-round escalating Web Audio.
@@ -27,6 +28,5 @@
 - Zero external assets, APIs, or runtime npm dependencies; QR runs 100% locally.
 
 ## Next Actions
-- Visual smoke check at 1280×720 / 1920×1080 (verify 2.5D pillars, animated hatch cones, rewind glitch, Swiss HUD, Proof Card).
-- Complete **README (#20)** & **AI showcase case study (#21)** with live URLs, then deploy `dist/`.
-- See `docs/AI_SHOWCASE.md` for the blind playtest, regression tests and live Chrome viewport audit.
+- Record and publish the `< 3 min` YouTube demo.
+- Submit the game and demo on Devpost.
