@@ -1,3 +1,4 @@
+import { SoundEngine } from './audio/synth';
 import { computeAttractInput, MirrorBreachSimulation } from './engine/simulation';
 import {
   ATTRACT_IDLE_S,
@@ -15,6 +16,8 @@ if (!(canvas instanceof HTMLCanvasElement)) {
 
 const sim = new MirrorBreachSimulation();
 sim.startAttractMode();
+
+const sound = new SoundEngine();
 
 const renderer = new CanvasRenderer(canvas, { showCanvasHud: true });
 const handleResize = (): void => {
@@ -53,15 +56,22 @@ function readPlayerInput(): InputState {
 function instantRestart(): void {
   sim.startRun();
   renderer.resetEffects();
+  sound.resetRunState();
   accumulator = 0;
   idleElapsedS = 0;
 }
 
 window.addEventListener('keydown', (event: KeyboardEvent) => {
+  sound.unlock();
   if (MOVEMENT_CODES.has(event.code) || event.code === 'Space') {
     event.preventDefault();
   }
   idleElapsedS = 0;
+
+  if (event.code === 'KeyM' && !event.repeat) {
+    sound.toggleMute();
+    return;
+  }
 
   if (event.code === 'KeyR' && !event.repeat) {
     instantRestart();
@@ -89,6 +99,7 @@ window.addEventListener('blur', () => {
 });
 
 canvas.addEventListener('pointerdown', () => {
+  sound.unlock();
   idleElapsedS = 0;
   const phase = sim.getSnapshot().phase;
   if (phase === 'attract' || phase === 'caught' || phase === 'summary') {
@@ -120,6 +131,9 @@ function tick(nowMs: number): void {
       : readPlayerInput();
 
   const nextSnap = sim.stepFrame(frameDtS, input);
+  if (nextSnap.phase !== 'attract') {
+    sound.consumeEvents(nextSnap.events);
+  }
   accumulator = (accumulator + frameDtS) % FIXED_DT;
   const alpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
   renderer.render(nextSnap, alpha, frameDtS);
