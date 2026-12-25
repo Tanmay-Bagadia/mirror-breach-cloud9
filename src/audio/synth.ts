@@ -1,0 +1,545 @@
+import {
+  HITSTOP_S,
+  REWIND_DURATION_S,
+  type SimulationEvent,
+} from '../engine/types';
+
+export const PENTATONIC_SEMITONES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21] as const;
+export const BASE_PENTATONIC_FREQ_HZ = 261.63;
+export const MICRO_DETUNE_RANGE = 0.015;
+export const MAX_VOICES_PER_SEC = 12;
+export const REWIND_FREQ_START_HZ = 220;
+export const REWIND_FREQ_END_HZ = 1320;
+export const MASTER_GAIN_LEVEL = 0.45;
+
+const NOISE_BUFFER_DURATION_S = 1.0;
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+/** Returns micro-detune multiplier within [1 - 0.015, 1 + 0.015] (±1.5%). */
+export function computeDetuneRatio(detuneUnit: number): number {
+  return 1 + clamp(detuneUnit, -1, 1) * MICRO_DETUNE_RANGE;
+}
+
+/**
+ * Maps step count `n` to the locked pentatonic ladder:
+ * `261.63 * 2^(PENTATONIC[n % 10] / 12)` with optional `±1.5%` micro-detune.
+ */
+export function computePentatonicFreq(n: number, detuneUnit = 0): number {
+  const safeStep = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+  const idx = safeStep % PENTATONIC_SEMITONES.length;
+  const semitones = PENTATONIC_SEMITONES[idx] ?? 0;
+  const baseHz = BASE_PENTATONIC_FREQ_HZ * 2 ** (semitones / 12);
+  return baseHz * computeDetuneRatio(detuneUnit);
+}
+
+/** Exponential tape-rewind frequency sweep matching `220Hz -> 1320Hz` over 0.6s. */
+export function computeRewindSweepFreq(progress01: number): number {
+  const p = clamp(progress01, 0, 1);
+  return REWIND_FREQ_START_HZ * (REWIND_FREQ_END_HZ / REWIND_FREQ_START_HZ) ** p;
+}
+
+/** Pure-math attack/decay envelope clamped safely to `[0, peakGain]`. */
+export function computeEnvelopeGain(
+  elapsedS: number,
+  attackS: number,
+  decayS: number,
+  peakGain = 1,
+): number {
+  if (
+    !Number.isFinite(elapsedS) ||
+    !Number.isFinite(attackS) ||
+    !Number.isFinite(decayS) ||
+    !Number.isFinite(peakGain) ||
+    peakGain <= 0
+  ) {
+    return 0;
+  }
+  const safeAttack = Math.max(0, attackS);
+  const safeDecay = Math.max(0, decayS);
+  const total = safeAttack + safeDecay;
+  if (elapsedS < 0 || total <= 0 || elapsedS >= total) return 0;
+
+  if (safeAttack > 0 && elapsedS < safeAttack) {
+    return peakGain * (elapsedS / safeAttack);
+  }
+  if (safeDecay <= 0) return 0;
+  const u = (elapsedS - safeAttack) / safeDecay;
+  const remaining = Math.max(0, 1 - u);
+  return peakGain * remaining * remaining;
+}
+
+/** Sliding 1-second window limiting concurrent SFX triggers (default 12/sec). */
+export class VoiceLimiter {
+  private readonly maxPerSec: number;
+  private readonly timestamps: number[] = [];
+
+  constructor(maxPerSec = MAX_VOICES_PER_SEC) {
+    this.maxPerSec = Math.max(1, Math.floor(maxPerSec));
+  }
+
+  private prune(nowS: number): void {
+    const safeNow = Number.isFinite(nowS) ? nowS : 0;
+    if (this.timestamps.length > 0) {
+      const last = this.timestamps[this.timestamps.length - 1];
+      if (last !== undefined && safeNow < last) {
+        this.timestamps.length = 0;
+        return;
+      }
+    }
+    const cutoff = safeNow - 1.0;
+    let keepFrom = 0;
+    while (keepFrom < this.timestamps.length) {
+      const ts = this.timestamps[keepFrom];
+      if (ts !== undefined && ts > cutoff) break;
+      keepFrom += 1;
+    }
+    if (keepFrom > 0) {
+      this.timestamps.splice(0, keepFrom);
+    }
+  }
+
+  activeCount(nowS: number): number {
+    this.prune(nowS);
+    return this.timestamps.length;
+  }
+
+  tryAcquire(nowS: number): boolean {
+    const safeNow = Number.isFinite(nowS) ? nowS : 0;
+    this.prune(safeNow);
+    if (this.timestamps.length >= this.maxPerSec) return false;
+    this.timestamps.push(safeNow);
+    return true;
+  }
+
+  reset(): void {
+    this.timestamps.length = 0;
+  }
+}
+
+export interface AudioParamLike {
+  value: number;
+  setValueAtTime(value: number, startTime: number): AudioParamLike;
+  linearRampToValueAtTime(value: number, endTime: number): AudioParamLike;
+  exponentialRampToValueAtTime(value: number, endTime: number): AudioParamLike;
+  cancelScheduledValues?(cancelTime: number): AudioParamLike;
+}
+
+export interface AudioNodeLike {
+  connect(destination: AudioNodeLike): AudioNodeLike;
+}
+
+export interface GainNodeLike extends AudioNodeLike {
+  readonly gain: AudioParamLike;
+}
+
+export interface OscillatorNodeLike extends AudioNodeLike {
+  type: OscillatorType;
+  readonly frequency: AudioParamLike;
+  start(when?: number): void;
+  stop(when?: number): void;
+}
+
+export interface BiquadFilterNodeLike extends AudioNodeLike {
+  type: BiquadFilterType;
+  readonly frequency: AudioParamLike;
+  readonly Q: AudioParamLike;
+}
+
+export interface AudioBufferLike {
+  readonly length: number;
+  getChannelData(channel: number): Float32Array;
+}
+
+export interface AudioBufferSourceNodeLike extends AudioNodeLike {
+  buffer: AudioBufferLike | null;
+  loop: boolean;
+  start(when?: number): void;
+  stop(when?: number): void;
+}
+
+export interface DynamicsCompressorNodeLike extends AudioNodeLike {
+  readonly threshold: AudioParamLike;
+  readonly knee: AudioParamLike;
+  readonly ratio: AudioParamLike;
+  readonly attack: AudioParamLike;
+  readonly release: AudioParamLike;
+}
+
+export interface AudioContextLike {
+  readonly currentTime: number;
+  readonly sampleRate: number;
+  readonly state: AudioContextState;
+  readonly destination: AudioNodeLike;
+  resume(): Promise<void>;
+  createGain(): GainNodeLike;
+  createOscillator(): OscillatorNodeLike;
+  createBiquadFilter(): BiquadFilterNodeLike;
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike;
+  createBufferSource(): AudioBufferSourceNodeLike;
+  createDynamicsCompressor?(): DynamicsCompressorNodeLike;
+}
+
+export interface SoundEngineOptions {
+  readonly createContext?: () => AudioContextLike | null;
+  readonly maxVoicesPerSec?: number;
+  readonly initialMuted?: boolean;
+  readonly random?: () => number;
+}
+
+interface GlobalAudioHost {
+  AudioContext?: new () => AudioContext;
+  webkitAudioContext?: new () => AudioContext;
+}
+
+function defaultCreateAudioContext(): AudioContextLike | null {
+  try {
+    const host = globalThis as unknown as GlobalAudioHost;
+    const Ctor = host.AudioContext ?? host.webkitAudioContext;
+    if (typeof Ctor !== 'function') return null;
+    return new Ctor() as unknown as AudioContextLike;
+  } catch {
+    return null;
+  }
+}
+
+export class SoundEngine {
+  private readonly createContext: () => AudioContextLike | null;
+  private readonly voiceLimiter: VoiceLimiter;
+  private readonly random: () => number;
+
+  private ctx: AudioContextLike | null = null;
+  private masterGain: GainNodeLike | null = null;
+  private inputNode: AudioNodeLike | null = null;
+  private noiseBuffer: AudioBufferLike | null = null;
+  private muted: boolean;
+  private detonationTickIndex = 0;
+
+  constructor(options: SoundEngineOptions = {}) {
+    this.createContext = options.createContext ?? defaultCreateAudioContext;
+    this.voiceLimiter = new VoiceLimiter(options.maxVoicesPerSec ?? MAX_VOICES_PER_SEC);
+    this.random = options.random ?? Math.random;
+    this.muted = options.initialMuted ?? false;
+  }
+
+  /** Lazily create and resume AudioContext on the first user gesture. */
+  unlock(): void {
+    if (!this.ctx) {
+      const created = this.createContext();
+      if (!created) return;
+      try {
+        const masterGain = created.createGain();
+        masterGain.gain.value = this.muted ? 0 : MASTER_GAIN_LEVEL;
+        masterGain.connect(created.destination);
+
+        let inputNode: AudioNodeLike = masterGain;
+        if (typeof created.createDynamicsCompressor === 'function') {
+          const limiter = created.createDynamicsCompressor();
+          limiter.threshold.value = -10;
+          limiter.knee.value = 6;
+          limiter.ratio.value = 12;
+          limiter.attack.value = 0.003;
+          limiter.release.value = 0.12;
+          limiter.connect(masterGain);
+          inputNode = limiter;
+        }
+
+        const sampleRate = Math.max(8000, created.sampleRate || 44100);
+        const frameCount = Math.floor(sampleRate * NOISE_BUFFER_DURATION_S);
+        const buffer = created.createBuffer(1, frameCount, sampleRate);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < frameCount; i += 1) {
+          channel[i] = this.random() * 2 - 1;
+        }
+
+        this.ctx = created;
+        this.masterGain = masterGain;
+        this.inputNode = inputNode;
+        this.noiseBuffer = buffer;
+      } catch {
+        this.ctx = null;
+        this.masterGain = null;
+        this.inputNode = null;
+        this.noiseBuffer = null;
+        return;
+      }
+    }
+
+    if (this.ctx.state === 'suspended') {
+      try {
+        void this.ctx.resume().catch(() => {
+          // Swallow autoplay rejections cleanly in locked environments.
+        });
+      } catch {
+        // Ignore synchronous resume failures in headless stubs.
+      }
+    }
+  }
+
+  isUnlocked(): boolean {
+    return this.ctx !== null && this.inputNode !== null;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const gainParam = this.masterGain.gain;
+    if (typeof gainParam.cancelScheduledValues === 'function') {
+      gainParam.cancelScheduledValues(now);
+    }
+    gainParam.setValueAtTime(muted ? 0 : MASTER_GAIN_LEVEL, now);
+  }
+
+  toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  resetRunState(): void {
+    this.detonationTickIndex = 0;
+    this.voiceLimiter.reset();
+  }
+
+  consumeEvents(events: readonly SimulationEvent[]): void {
+    if (!this.ctx || !this.inputNode || this.muted || events.length === 0) return;
+
+    const now = this.ctx.currentTime;
+    for (const event of events) {
+      if (event.type === 'round_clear') {
+        this.detonationTickIndex = 0;
+      }
+      if (!this.voiceLimiter.tryAcquire(now)) continue;
+
+      switch (event.type) {
+        case 'core_pickup':
+          this.playCorePickup(now, event.combo);
+          break;
+        case 'shard_pickup':
+          this.playShardPickup(now, event.combo);
+          break;
+        case 'graze':
+          this.playGrazeChime(now, event.combo);
+          break;
+        case 'round_clear':
+          this.playHitstopLatch(now);
+          break;
+        case 'rewind_start':
+          this.playRewindSweep(now);
+          break;
+        case 'ghost_live':
+          this.playGhostLivePulse(now);
+          break;
+        case 'player_caught':
+          this.playPlayerCaught(now);
+          break;
+        case 'detonation_tick':
+          this.playDetonationTick(now);
+          break;
+        case 'full_breach':
+          this.playFullBreachChord(now);
+          this.detonationTickIndex = 0;
+          break;
+      }
+    }
+  }
+
+  private detuneUnit(): number {
+    return this.random() * 2 - 1;
+  }
+
+  private spawnTone(
+    type: OscillatorType,
+    startFreqHz: number,
+    endFreqHz: number,
+    startTime: number,
+    attackS: number,
+    decayS: number,
+    peakGain: number,
+    destination: AudioNodeLike,
+  ): void {
+    if (!this.ctx) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+
+    const safeStartFreq = Math.max(20, startFreqHz);
+    const safeEndFreq = Math.max(20, endFreqHz);
+    const endTime = startTime + attackS + decayS;
+
+    osc.frequency.setValueAtTime(safeStartFreq, startTime);
+    if (Math.abs(safeEndFreq - safeStartFreq) > 0.1) {
+      osc.frequency.exponentialRampToValueAtTime(safeEndFreq, endTime);
+    }
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain), startTime + attackS);
+    gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+    osc.connect(gain);
+    gain.connect(destination);
+    osc.start(startTime);
+    osc.stop(endTime + 0.01);
+  }
+
+  private spawnNoise(
+    filterType: BiquadFilterType,
+    startCutoffHz: number,
+    endCutoffHz: number,
+    q: number,
+    startTime: number,
+    attackS: number,
+    decayS: number,
+    peakGain: number,
+  ): void {
+    if (!this.ctx || !this.inputNode || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(q, startTime);
+    filter.frequency.setValueAtTime(Math.max(40, startCutoffHz), startTime);
+    const endTime = startTime + attackS + decayS;
+    if (Math.abs(endCutoffHz - startCutoffHz) > 1) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endCutoffHz), endTime);
+    }
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain), startTime + attackS);
+    gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.inputNode);
+    src.start(startTime);
+    src.stop(endTime + 0.01);
+  }
+
+  /** Crisp dual-oscillator crystalline chord on Data Core pickup. */
+  private playCorePickup(now: number, combo: number): void {
+    if (!this.inputNode) return;
+    const root = computePentatonicFreq(Math.max(2, combo + 1), this.detuneUnit());
+    const fifth = root * 1.498;
+    this.spawnTone('triangle', root, root * 1.005, now, 0.008, 0.28, 0.28, this.inputNode);
+    this.spawnTone('sine', fifth, fifth, now + 0.025, 0.008, 0.26, 0.2, this.inputNode);
+  }
+
+  /** Ascending harmonic ping on +x1 Multiplier Shard pickup. */
+  private playShardPickup(now: number, combo: number): void {
+    if (!this.inputNode) return;
+    const base = computePentatonicFreq(Math.max(0, combo + 2), this.detuneUnit());
+    this.spawnTone('sine', base, base * 1.122, now, 0.006, 0.16, 0.22, this.inputNode);
+    this.spawnTone('triangle', base * 2, base * 2.245, now, 0.005, 0.12, 0.1, this.inputNode);
+  }
+
+  /** Rising metallic spark chime whose pitch scales smoothly with active combo. */
+  private playGrazeChime(now: number, combo: number): void {
+    if (!this.inputNode) return;
+    const step = Math.max(0, combo - 1);
+    const fundamental = computePentatonicFreq(step, this.detuneUnit());
+    this.spawnTone('triangle', fundamental, fundamental * 1.04, now, 0.004, 0.15, 0.22, this.inputNode);
+    this.spawnTone('sine', fundamental * 2.756, fundamental * 2.8, now, 0.003, 0.11, 0.1, this.inputNode);
+    this.spawnNoise('highpass', 2400, 5200, 1.8, now, 0.002, 0.055, 0.08);
+  }
+
+  /** Tight 45ms hit-stop impact latch right before the 0.6s tape-rewind sweep. */
+  private playHitstopLatch(now: number): void {
+    if (!this.inputNode) return;
+    this.spawnTone('triangle', 190, 68, now, 0.003, HITSTOP_S, 0.3, this.inputNode);
+    this.spawnTone('square', 784, 523.25, now, 0.002, HITSTOP_S, 0.08, this.inputNode);
+  }
+
+  /** Signature 0.6s tape-rewind sweep: bandpass sawtooth + white noise (220Hz -> 1320Hz). */
+  private playRewindSweep(now: number): void {
+    if (!this.ctx || !this.inputNode) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(2.6, now);
+    filter.frequency.setValueAtTime(REWIND_FREQ_START_HZ, now);
+    filter.frequency.exponentialRampToValueAtTime(REWIND_FREQ_END_HZ, now + REWIND_DURATION_S);
+    filter.connect(this.inputNode);
+
+    this.spawnTone(
+      'sawtooth',
+      REWIND_FREQ_START_HZ,
+      REWIND_FREQ_END_HZ,
+      now,
+      0.025,
+      REWIND_DURATION_S - 0.025,
+      0.2,
+      filter,
+    );
+    this.spawnNoise(
+      'bandpass',
+      REWIND_FREQ_START_HZ,
+      REWIND_FREQ_END_HZ,
+      1.6,
+      now,
+      0.03,
+      REWIND_DURATION_S - 0.03,
+      0.22,
+    );
+  }
+
+  /** Sharp laser lock-on pulse when ghosts finish 1.2s warm-up and go live. */
+  private playGhostLivePulse(now: number): void {
+    if (!this.ctx || !this.inputNode) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(4.0, now);
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(620, now + 0.12);
+    filter.connect(this.inputNode);
+
+    this.spawnTone('sawtooth', 1046.5, 440, now, 0.004, 0.06, 0.2, filter);
+    this.spawnTone('square', 880, 920, now + 0.06, 0.003, 0.06, 0.14, filter);
+  }
+
+  /** Gritty descending synth burst on detection/timeout. */
+  private playPlayerCaught(now: number): void {
+    if (!this.ctx || !this.inputNode) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(3.2, now);
+    filter.frequency.setValueAtTime(1500, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.38);
+    filter.connect(this.inputNode);
+
+    this.spawnTone('sawtooth', 260, 48, now, 0.008, 0.37, 0.26, filter);
+    this.spawnTone('sawtooth', 274, 52, now, 0.008, 0.35, 0.18, filter);
+    this.spawnNoise('lowpass', 1200, 160, 1.4, now, 0.005, 0.28, 0.24);
+  }
+
+  /** Rapid cascading arpeggio ticks synced to 3s Full-Breach detonation bonus ticks. */
+  private playDetonationTick(now: number): void {
+    if (!this.inputNode) return;
+    const freq = computePentatonicFreq(this.detonationTickIndex, this.detuneUnit());
+    this.detonationTickIndex += 1;
+    this.spawnTone('triangle', freq, freq * 1.02, now, 0.003, 0.095, 0.22, this.inputNode);
+  }
+
+  /** Celebratory final crystalline chord on Full Breach completion. */
+  private playFullBreachChord(now: number): void {
+    if (!this.inputNode) return;
+    const root = computePentatonicFreq(0, 0) * 2; // C5
+    const third = root * 1.2599; // E5
+    const fifth = root * 1.4983; // G5
+    const octave = root * 2; // C6
+    this.spawnTone('triangle', root, root, now, 0.015, 0.72, 0.24, this.inputNode);
+    this.spawnTone('sine', third, third, now + 0.04, 0.015, 0.68, 0.18, this.inputNode);
+    this.spawnTone('triangle', fifth, fifth, now + 0.08, 0.015, 0.64, 0.18, this.inputNode);
+    this.spawnTone('sine', octave, octave, now + 0.12, 0.015, 0.6, 0.14, this.inputNode);
+  }
+}

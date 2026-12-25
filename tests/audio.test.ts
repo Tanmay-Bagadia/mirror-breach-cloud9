@@ -1,0 +1,336 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BASE_PENTATONIC_FREQ_HZ,
+  computeDetuneRatio,
+  computeEnvelopeGain,
+  computePentatonicFreq,
+  computeRewindSweepFreq,
+  MASTER_GAIN_LEVEL,
+  MAX_VOICES_PER_SEC,
+  PENTATONIC_SEMITONES,
+  REWIND_FREQ_END_HZ,
+  REWIND_FREQ_START_HZ,
+  SoundEngine,
+  VoiceLimiter,
+  type AudioBufferLike,
+  type AudioBufferSourceNodeLike,
+  type AudioContextLike,
+  type AudioNodeLike,
+  type AudioParamLike,
+  type BiquadFilterNodeLike,
+  type DynamicsCompressorNodeLike,
+  type GainNodeLike,
+  type OscillatorNodeLike,
+} from '../src/audio/synth';
+import { REWIND_DURATION_S, type SimulationEvent } from '../src/engine/types';
+
+function makeParam(initial = 0) {
+  const calls: Array<{ method: string; value: number; time: number }> = [];
+  const param: AudioParamLike = {
+    value: initial,
+    setValueAtTime(value: number, startTime: number) {
+      this.value = value;
+      calls.push({ method: 'setValueAtTime', value, time: startTime });
+      return param;
+    },
+    linearRampToValueAtTime(value: number, endTime: number) {
+      calls.push({ method: 'linearRampToValueAtTime', value, time: endTime });
+      return param;
+    },
+    exponentialRampToValueAtTime(value: number, endTime: number) {
+      calls.push({ method: 'exponentialRampToValueAtTime', value, time: endTime });
+      return param;
+    },
+    cancelScheduledValues(cancelTime: number) {
+      calls.push({ method: 'cancelScheduledValues', value: 0, time: cancelTime });
+      return param;
+    },
+  };
+  return { param, calls };
+}
+
+function makeFakeAudioContext() {
+  const oscillators: Array<{
+    type: OscillatorType;
+    freqCalls: Array<{ method: string; value: number; time: number }>;
+    startedAt: number | null;
+    stoppedAt: number | null;
+  }> = [];
+  const filters: Array<{
+    type: BiquadFilterType;
+    freqCalls: Array<{ method: string; value: number; time: number }>;
+  }> = [];
+  const noiseStarts: number[] = [];
+  const gainNodes: Array<{ param: AudioParamLike; calls: Array<{ method: string; value: number; time: number }> }> = [];
+  let resumeCalls = 0;
+  let limiterCreated = false;
+  let currentTime = 1.0;
+
+  const destination: AudioNodeLike = { connect: (d) => d };
+
+  const ctx: AudioContextLike = {
+    get currentTime() {
+      return currentTime;
+    },
+    sampleRate: 44100,
+    state: 'suspended',
+    destination,
+    resume() {
+      resumeCalls += 1;
+      return Promise.resolve();
+    },
+    createGain(): GainNodeLike {
+      const g = makeParam(1);
+      gainNodes.push(g);
+      return { gain: g.param, connect: (d) => d };
+    },
+    createOscillator(): OscillatorNodeLike {
+      const freq = makeParam(440);
+      const record = {
+        type: 'sine' as OscillatorType,
+        freqCalls: freq.calls,
+        startedAt: null as number | null,
+        stoppedAt: null as number | null,
+      };
+      oscillators.push(record);
+      return {
+        get type() {
+          return record.type;
+        },
+        set type(v: OscillatorType) {
+          record.type = v;
+        },
+        frequency: freq.param,
+        connect: (d) => d,
+        start(when = 0) {
+          record.startedAt = when;
+        },
+        stop(when = 0) {
+          record.stoppedAt = when;
+        },
+      };
+    },
+    createBiquadFilter(): BiquadFilterNodeLike {
+      const freq = makeParam(1000);
+      const q = makeParam(1);
+      const record = { type: 'lowpass' as BiquadFilterType, freqCalls: freq.calls };
+      filters.push(record);
+      return {
+        get type() {
+          return record.type;
+        },
+        set type(v: BiquadFilterType) {
+          record.type = v;
+        },
+        frequency: freq.param,
+        Q: q.param,
+        connect: (d) => d,
+      };
+    },
+    createBuffer(_channels: number, length: number): AudioBufferLike {
+      const data = new Float32Array(length);
+      return {
+        length,
+        getChannelData: () => data,
+      };
+    },
+    createBufferSource(): AudioBufferSourceNodeLike {
+      return {
+        buffer: null,
+        loop: false,
+        connect: (d) => d,
+        start(when = 0) {
+          noiseStarts.push(when);
+        },
+        stop() {
+          // no-op
+        },
+      };
+    },
+    createDynamicsCompressor(): DynamicsCompressorNodeLike {
+      limiterCreated = true;
+      return {
+        threshold: makeParam(-24).param,
+        knee: makeParam(30).param,
+        ratio: makeParam(12).param,
+        attack: makeParam(0.003).param,
+        release: makeParam(0.25).param,
+        connect: (d) => d,
+      };
+    },
+  };
+
+  return {
+    ctx,
+    oscillators,
+    filters,
+    noiseStarts,
+    gainNodes,
+    getResumeCalls: () => resumeCalls,
+    wasLimiterCreated: () => limiterCreated,
+    advanceTime: (dtS: number) => {
+      currentTime += dtS;
+    },
+  };
+}
+
+describe('audio pitch & envelope math', () => {
+  it('follows the locked pentatonic ladder across combo steps and wraps mod 10', () => {
+    expect(computePentatonicFreq(0)).toBeCloseTo(BASE_PENTATONIC_FREQ_HZ, 5);
+    for (let n = 0; n < 20; n += 1) {
+      const expectedSemis = PENTATONIC_SEMITONES[n % 10] ?? 0;
+      const expectedHz = BASE_PENTATONIC_FREQ_HZ * 2 ** (expectedSemis / 12);
+      expect(computePentatonicFreq(n)).toBeCloseTo(expectedHz, 5);
+    }
+    expect(computePentatonicFreq(-3)).toBeCloseTo(BASE_PENTATONIC_FREQ_HZ, 5);
+    expect(computePentatonicFreq(Number.NaN)).toBeCloseTo(BASE_PENTATONIC_FREQ_HZ, 5);
+  });
+
+  it('bounds micro-detune strictly to ±1.5%', () => {
+    expect(computeDetuneRatio(-1)).toBeCloseTo(0.985, 6);
+    expect(computeDetuneRatio(0)).toBeCloseTo(1.0, 6);
+    expect(computeDetuneRatio(1)).toBeCloseTo(1.015, 6);
+    expect(computeDetuneRatio(9)).toBeCloseTo(1.015, 6);
+    expect(computeDetuneRatio(-9)).toBeCloseTo(0.985, 6);
+  });
+
+  it('computes exponential tape-rewind sweep from 220Hz to 1320Hz', () => {
+    expect(computeRewindSweepFreq(-0.5)).toBeCloseTo(REWIND_FREQ_START_HZ, 5);
+    expect(computeRewindSweepFreq(0)).toBeCloseTo(REWIND_FREQ_START_HZ, 5);
+    expect(computeRewindSweepFreq(0.5)).toBeCloseTo(Math.sqrt(220 * 1320), 4);
+    expect(computeRewindSweepFreq(1)).toBeCloseTo(REWIND_FREQ_END_HZ, 5);
+    expect(computeRewindSweepFreq(2)).toBeCloseTo(REWIND_FREQ_END_HZ, 5);
+  });
+
+  it('computes safe attack/decay envelope gains', () => {
+    expect(computeEnvelopeGain(-0.01, 0.05, 0.2, 0.8)).toBe(0);
+    expect(computeEnvelopeGain(0.025, 0.05, 0.2, 0.8)).toBeCloseTo(0.4, 5);
+    expect(computeEnvelopeGain(0.05, 0.05, 0.2, 0.8)).toBeCloseTo(0.8, 5);
+    expect(computeEnvelopeGain(0.15, 0.05, 0.2, 0.8)).toBeCloseTo(0.2, 5);
+    expect(computeEnvelopeGain(0.25, 0.05, 0.2, 0.8)).toBe(0);
+    expect(computeEnvelopeGain(Number.NaN, 0.05, 0.2, 0.8)).toBe(0);
+  });
+});
+
+describe('VoiceLimiter', () => {
+  it('enforces a hard 12/sec sliding window cap and releases expired slots', () => {
+    const limiter = new VoiceLimiter(MAX_VOICES_PER_SEC);
+    for (let i = 0; i < MAX_VOICES_PER_SEC; i += 1) {
+      expect(limiter.tryAcquire(10 + i * 0.01)).toBe(true);
+    }
+    expect(limiter.tryAcquire(10.5)).toBe(false);
+    expect(limiter.activeCount(10.5)).toBe(MAX_VOICES_PER_SEC);
+
+    // After 1.0s elapses past the first timestamp, one slot reopens.
+    expect(limiter.tryAcquire(11.01)).toBe(true);
+    limiter.reset();
+    expect(limiter.activeCount(11.01)).toBe(0);
+  });
+});
+
+describe('SoundEngine safety & event synthesis', () => {
+  it('safely no-ops when AudioContext is unavailable in headless environments', () => {
+    const engine = new SoundEngine({ createContext: () => null });
+    expect(engine.isUnlocked()).toBe(false);
+    expect(() => engine.unlock()).not.toThrow();
+    expect(engine.isUnlocked()).toBe(false);
+
+    const events: SimulationEvent[] = [
+      { type: 'core_pickup', pos: { x: 100, y: 100 }, combo: 2 },
+      { type: 'rewind_start', round: 1 },
+      { type: 'full_breach', totalScore: 10000 },
+    ];
+    expect(() => engine.consumeEvents(events)).not.toThrow();
+    expect(engine.toggleMute()).toBe(true);
+    expect(engine.isMuted()).toBe(true);
+  });
+
+  it('lazily creates limiter + master gain on unlock and respects mute state', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({
+      createContext: () => fake.ctx,
+      random: () => 0.5,
+    });
+
+    expect(fake.wasLimiterCreated()).toBe(false);
+    engine.consumeEvents([{ type: 'graze', sourceId: 't1', pos: { x: 0, y: 0 }, combo: 1 }]);
+    expect(fake.oscillators.length).toBe(0);
+
+    engine.unlock();
+    expect(engine.isUnlocked()).toBe(true);
+    expect(fake.wasLimiterCreated()).toBe(true);
+    expect(fake.getResumeCalls()).toBe(1);
+
+    const masterGain = fake.gainNodes[0];
+    expect(masterGain?.param.value).toBeCloseTo(MASTER_GAIN_LEVEL, 5);
+
+    engine.setMuted(true);
+    expect(masterGain?.param.value).toBe(0);
+    engine.consumeEvents([{ type: 'shard_pickup', pos: { x: 0, y: 0 }, combo: 1 }]);
+    expect(fake.oscillators.length).toBe(0);
+
+    engine.setMuted(false);
+    expect(masterGain?.param.value).toBeCloseTo(MASTER_GAIN_LEVEL, 5);
+  });
+
+  it('scales graze chime pitch with combo and schedules 0.6s rewind sweep (220Hz -> 1320Hz)', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({
+      createContext: () => fake.ctx,
+      random: () => 0.5,
+    });
+    engine.unlock();
+
+    engine.consumeEvents([{ type: 'graze', sourceId: 'g1', pos: { x: 0, y: 0 }, combo: 1 }]);
+    const firstGrazeFreq = fake.oscillators[0]?.freqCalls[0]?.value ?? 0;
+
+    engine.consumeEvents([{ type: 'graze', sourceId: 'g1', pos: { x: 0, y: 0 }, combo: 4 }]);
+    const higherGrazeFreq = fake.oscillators[2]?.freqCalls[0]?.value ?? 0;
+    expect(higherGrazeFreq).toBeGreaterThan(firstGrazeFreq);
+    expect(firstGrazeFreq).toBeCloseTo(computePentatonicFreq(0), 4);
+    expect(higherGrazeFreq).toBeCloseTo(computePentatonicFreq(3), 4);
+
+    const oscCountBeforeRewind = fake.oscillators.length;
+    const filterCountBeforeRewind = fake.filters.length;
+    engine.consumeEvents([{ type: 'rewind_start', round: 1 }]);
+    expect(fake.oscillators.length).toBe(oscCountBeforeRewind + 1);
+    const rewindFilter = fake.filters[filterCountBeforeRewind];
+    expect(rewindFilter?.type).toBe('bandpass');
+    expect(rewindFilter?.freqCalls[0]?.value).toBeCloseTo(REWIND_FREQ_START_HZ, 4);
+    expect(rewindFilter?.freqCalls[1]?.value).toBeCloseTo(REWIND_FREQ_END_HZ, 4);
+    expect((rewindFilter?.freqCalls[1]?.time ?? 0) - (rewindFilter?.freqCalls[0]?.time ?? 0)).toBeCloseTo(
+      REWIND_DURATION_S,
+      5,
+    );
+    expect(fake.noiseStarts.length).toBeGreaterThan(0);
+  });
+
+  it('caps rapid detonation ticks at 12 voices/sec and plays all palette events cleanly', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({
+      createContext: () => fake.ctx,
+      random: () => 0.5,
+    });
+    engine.unlock();
+
+    const burst: SimulationEvent[] = Array.from({ length: 25 }, (_, i) => ({
+      type: 'detonation_tick' as const,
+      pointsAwarded: 100 + i,
+      pos: { x: 640, y: 360 },
+    }));
+    engine.consumeEvents(burst);
+    expect(fake.oscillators.length).toBe(MAX_VOICES_PER_SEC);
+
+    fake.advanceTime(1.1);
+    const countBefore = fake.oscillators.length;
+    engine.consumeEvents([
+      { type: 'core_pickup', pos: { x: 0, y: 0 }, combo: 2 },
+      { type: 'shard_pickup', pos: { x: 0, y: 0 }, combo: 3 },
+      { type: 'round_clear', round: 1, bankedPoints: 2000, secondsLeft: 5 },
+      { type: 'ghost_live', round: 2 },
+      { type: 'player_caught', round: 2, pos: { x: 0, y: 0 } },
+      { type: 'full_breach', totalScore: 15000 },
+    ]);
+    expect(fake.oscillators.length).toBeGreaterThan(countBefore + 6);
+  });
+});
