@@ -86,6 +86,35 @@ describe('forgiving hitboxes, graze fringe, and kinematics', () => {
     }
   });
 
+  it('classifies exact 21° lethal boundary consistently across headings and ±360° equivalents', () => {
+    const eastTarget = { x: 580, y: 360 };
+    const southTarget = { x: 400, y: 540 };
+    const eastBlocker: Rect = { x: 470, y: 340, w: 30, h: 40 };
+    const southBlocker: Rect = { x: 380, y: 430, w: 40, h: 30 };
+
+    const exactCases: Array<[number, { x: number; y: number }]> = [
+      [-21, eastTarget],
+      [21, eastTarget],
+      [-21 + 360, eastTarget],
+      [-21 - 360, eastTarget],
+      [69, southTarget],
+      [111, southTarget],
+      [69 + 360, southTarget],
+      [69 - 360, southTarget],
+    ];
+    for (const [facingDeg, target] of exactCases) {
+      expect(classifyConeHit(origin, facingDeg, CONE_RANGE_PX, target, []), `facing=${facingDeg}`).toBe('lethal');
+    }
+
+    expect(classifyConeHit(origin, -21.000001, CONE_RANGE_PX, eastTarget, [])).toBe('graze');
+    expect(classifyConeHit(origin, 21.000001, CONE_RANGE_PX, eastTarget, [])).toBe('graze');
+    expect(classifyConeHit(origin, 68.999999, CONE_RANGE_PX, southTarget, [])).toBe('graze');
+    expect(classifyConeHit(origin, 111.000001, CONE_RANGE_PX, southTarget, [])).toBe('graze');
+
+    expect(classifyConeHit(origin, -21, CONE_RANGE_PX, eastTarget, [eastBlocker])).toBe('none');
+    expect(classifyConeHit(origin, 69, CONE_RANGE_PX, southTarget, [southBlocker])).toBe('none');
+  });
+
   it('normalizes diagonal movement, clamps world bounds, and slides around pillars', () => {
     const straight = movePlayerWithPillars({ x: 500, y: 360 }, { moveX: 1, moveY: 0 }, 0.1, []);
     const diag = movePlayerWithPillars({ x: 500, y: 360 }, { moveX: 1, moveY: 1 }, 0.1, []);

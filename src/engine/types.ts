@@ -4,6 +4,7 @@ export const FIXED_DT = 1 / 120;
 export const MAX_FRAME_DT = 0.05;
 export const ROUND_DURATION_S = 15;
 export const TOTAL_ROUNDS = 4;
+export const RUN_HARD_CAP_S = TOTAL_ROUNDS * ROUND_DURATION_S;
 export const GHOST_WARMUP_S = 1.2;
 export const HITSTOP_S = 0.045;
 export const REWIND_DURATION_S = 0.6;
@@ -124,6 +125,8 @@ export interface RoundHistoryEntry {
 
 export interface EngineSnapshot {
   readonly phase: GamePhase;
+  readonly isAttract: boolean;
+  readonly renderAlpha: number;
   readonly seedKey: string;
   readonly round: RoundNumber;
   readonly roundTimeRemainingS: number;

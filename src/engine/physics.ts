@@ -17,6 +17,7 @@ import {
 export type ConeHitResult = 'none' | 'graze' | 'lethal';
 
 const WORLD_MARGIN_PX = 20;
+const ANGLE_EPS_RAD = 1e-12;
 const LETHAL_HALF_RAD = ((LETHAL_CONE_DEG * 0.5) * Math.PI) / 180;
 const VISUAL_HALF_RAD = ((VISUAL_CONE_DEG * 0.5) * Math.PI) / 180;
 const PLAYER_HURTBOX_RADIUS = PLAYER_VISUAL_RADIUS * PLAYER_HURTBOX_SCALE;
@@ -53,10 +54,10 @@ export function classifyConeHit(
   const angleToPlayer = Math.atan2(dy, dx);
   const relAngleAbs = Math.abs(shortestAngleDiffRad(facingRad, angleToPlayer));
 
-  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS && relAngleAbs <= LETHAL_HALF_RAD) {
+  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS && relAngleAbs <= LETHAL_HALF_RAD + ANGLE_EPS_RAD) {
     return 'lethal';
   }
-  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS && relAngleAbs <= VISUAL_HALF_RAD) {
+  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS && relAngleAbs <= VISUAL_HALF_RAD + ANGLE_EPS_RAD) {
     return 'graze';
   }
 
@@ -65,7 +66,7 @@ export function classifyConeHit(
   if (dPosEdge <= GRAZE_MARGIN_PX || dNegEdge <= GRAZE_MARGIN_PX) {
     return 'graze';
   }
-  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS + GRAZE_MARGIN_PX && relAngleAbs <= VISUAL_HALF_RAD) {
+  if (dist <= rangePx + PLAYER_HURTBOX_RADIUS + GRAZE_MARGIN_PX && relAngleAbs <= VISUAL_HALF_RAD + ANGLE_EPS_RAD) {
     return 'graze';
   }
   return 'none';
