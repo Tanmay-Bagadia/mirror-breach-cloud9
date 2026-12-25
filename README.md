@@ -1,8 +1,18 @@
 # MIRROR BREACH
 
+[Play MIRROR BREACH](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)
+
+[MIT License](LICENSE)
+
 A 60-second, top-down 2D tactical stealth-heist mini-game built for **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 3: Event Mini Game).
 
 Every completed 15-second round rewinds in 0.6 seconds and transforms into an autonomous crimson security drone patrolling your exact recorded route with a wall-occluded laser cone. By Round 4, you are weaving through three simultaneous copies of your own earlier runs.
+
+## Running Locally
+```bash
+npm ci
+npm run dev
+```
 
 ## Core Mechanics
 - **4 Rounds × 15 Seconds:** Hard 60-second booth cap with 4-corner rotating spawns and exits.

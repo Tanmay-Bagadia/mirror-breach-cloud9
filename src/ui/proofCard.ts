@@ -21,6 +21,10 @@ export interface ProofCardCallbacks {
   onLeaderboardUpdated: (seedKey: string, board: LeaderboardEntry[]) => void;
 }
 
+function formatGrazes(count: number): string {
+  return `${count} ${count === 1 ? 'GRAZE' : 'GRAZES'}`;
+}
+
 export class ProofCardOverlay {
   private readonly backdrop: HTMLElement;
   private readonly outcomeTag: HTMLElement;
@@ -183,7 +187,7 @@ export class ProofCardOverlay {
     this.outcomeTag.textContent = 'SHARED RESULT';
     this.scoreEl.textContent = `${result.score.toLocaleString('en-US')} PTS`;
     this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
-    this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${result.grazes} GRAZES  |  SEED ${result.seedKey}`;
+    this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${formatGrazes(result.grazes)}  |  SEED ${result.seedKey}`;
 
     this.initialsSection.hidden = true;
     this.savedNote.hidden = true;
@@ -226,7 +230,7 @@ export class ProofCardOverlay {
       : (snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`);
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
     this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, this.baseBoard);
-    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${grazes} GRAZES  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
+    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
 
     this.storyText = formatRunStoryGrid(
       snapshot.history,

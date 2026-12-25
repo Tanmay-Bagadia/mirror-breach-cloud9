@@ -65,7 +65,7 @@ const proofCard = new ProofCardOverlay(stageRoot, {
   onLeaderboardUpdated: (seedKey, board) => {
     currentSeedKey = seedKey;
     currentBoard = board;
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
   },
 });
 
@@ -73,7 +73,7 @@ const hud = new HudOverlay(hudRoot, stageRoot, {
   onToggleMute: () => {
     sound.unlock();
     sound.toggleMute();
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
   },
   onStartFromAttract: () => {
     sound.unlock();
@@ -117,7 +117,7 @@ function instantRestart(): void {
   lastPhase = snap.phase;
   heldKeys.clear();
   idle.reset(performance.now());
-  hud.update(snap, currentBoard, sound.isMuted());
+  hud.update(snap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
 }
 
 window.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -134,7 +134,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 
   if (event.code === 'KeyM' && !event.repeat) {
     sound.toggleMute();
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
     return;
   }
 
@@ -256,13 +256,13 @@ function tick(nowMs: number): void {
   lastPhase = nextSnap.phase;
 
   renderer.render(nextSnap, nextSnap.renderAlpha, frameDtS);
-  hud.update(nextSnap, currentBoard, sound.isMuted());
+  hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
 
   requestAnimationFrame(tick);
 }
 
-hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
 if (initialSharedResult) {
   proofCard.showSharedResult(initialSharedResult);
 }
+hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
 requestAnimationFrame(tick);

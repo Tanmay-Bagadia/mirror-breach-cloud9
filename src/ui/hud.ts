@@ -22,6 +22,7 @@ export class HudOverlay {
   private readonly attractEl: HTMLElement;
   private readonly attractList: HTMLElement;
   private readonly attractSeed: HTMLElement;
+  private readonly attractCta: HTMLElement;
   private readonly attractPromptBtn: HTMLButtonElement;
 
   private lastCombo = 1;
@@ -118,13 +119,19 @@ export class HudOverlay {
 
     this.attractList = this.attractEl.querySelector('.attract-list')!;
     this.attractSeed = this.attractEl.querySelector('.attract-seed')!;
+    this.attractCta = this.attractEl.querySelector('.attract-cta-wrap')!;
     this.attractPromptBtn = this.attractEl.querySelector('.attract-prompt')!;
     this.attractPromptBtn.addEventListener('click', () => {
       callbacks.onStartFromAttract();
     });
   }
 
-  update(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[], muted: boolean): void {
+  update(
+    snapshot: EngineSnapshot,
+    board: readonly LeaderboardEntry[],
+    muted: boolean,
+    sharedResultVisible = false,
+  ): void {
     const modeTag = snapshot.isAttract ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
     this.roundMeta.textContent = `R${snapshot.round}/${TOTAL_ROUNDS}  ${modeTag}`;
 
@@ -201,6 +208,7 @@ export class HudOverlay {
     // Attract Mode leaderboard & CTA (remains visible through demo hitstop/rewind)
     const isAttract = snapshot.isAttract;
     this.attractEl.hidden = !isAttract;
+    this.attractCta.hidden = !isAttract || sharedResultVisible;
     if (isAttract) {
       const boardKey = `${snapshot.seedKey}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;
       if (boardKey !== this.lastBoardKey) {

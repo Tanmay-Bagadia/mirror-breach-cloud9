@@ -861,10 +861,17 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const saveBtn = dom.byClass.get('.proof-save-btn')!;
       const note = dom.byClass.get('.proof-saved-note')!;
       const outcome = dom.byClass.get('.proof-outcome')!;
+      const stats = dom.byClass.get('.proof-stats')!;
 
       // Timeout outcome uses engine failure banner instead of hardcoded CAUGHT.
       card.show(makeSnapshot({ phase: 'caught', round: 1, bannerText: 'TIME EXPIRED — ROUND 1' }), board);
       expect(outcome.textContent).toBe('TIME EXPIRED — ROUND 1');
+      expect(stats.textContent).toContain('1 GRAZE  |');
+
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
+      expect(stats.textContent).toContain('1 GRAZE  |');
+      card.show(makeSnapshot({ history: [{ ...makeSnapshot({}).history[0]!, grazes: 2 }] }), board);
+      expect(stats.textContent).toContain('2 GRAZES  |');
 
       // Empty and partial initials rejected on both Enter and button click with retained focus.
       for (const bad of ['', '!', 'A', 'AL']) {
@@ -928,11 +935,17 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       });
       const bannerSlot = dom.byClass.get('.hud-banner-slot')!;
       const bannerEl = dom.byClass.get('.hud-banner')!;
+      const attractCta = dom.byClass.get('.attract-cta-wrap')!;
       expect(topRoot.children.includes(bannerSlot)).toBe(true);
       expect(stageRoot.children.includes(bannerEl)).toBe(false);
 
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false);
       expect(bannerEl.textContent).toBe('WASD / arrows · take the large gold core → exit · avoid red');
+      expect(attractCta.hidden).toBe(false);
+      hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false, true);
+      expect(attractCta.hidden).toBe(true);
+      hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false, false);
+      expect(attractCta.hidden).toBe(false);
 
       hud.update(makeSnapshot({ phase: 'playing', coreCollected: false }), board, false);
       expect(bannerEl.textContent).toContain('GOLD CORE');
