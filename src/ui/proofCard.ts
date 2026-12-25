@@ -45,6 +45,7 @@ export class ProofCardOverlay {
   private readonly qrMeta: HTMLElement;
   private readonly boardBox: HTMLElement;
   private readonly boardList: HTMLElement;
+  private readonly card: HTMLElement;
 
   private isOpen = false;
   private mode: 'closed' | 'run' | 'shared' = 'closed';
@@ -114,6 +115,7 @@ export class ProofCardOverlay {
     `;
     stageRoot.appendChild(this.backdrop);
 
+    this.card = this.backdrop.querySelector('.proof-card')!;
     this.outcomeTag = this.backdrop.querySelector('.proof-outcome')!;
     this.scoreEl = this.backdrop.querySelector('.proof-score')!;
     this.deltaEl = this.backdrop.querySelector('.proof-delta')!;
@@ -183,6 +185,7 @@ export class ProofCardOverlay {
     this.isOpen = true;
     this.entrySaved = true;
     this.currentEntry = null;
+    this.card.classList.add('proof-card--shared');
 
     this.backdrop.dataset.outcome = result.roundsCleared === TOTAL_ROUNDS ? 'breach' : 'shared';
     this.outcomeTag.textContent = 'SHARED RESULT';
@@ -203,6 +206,7 @@ export class ProofCardOverlay {
     this.mode = 'run';
     this.isOpen = true;
     this.entrySaved = false;
+    this.card.classList.remove('proof-card--shared');
     this.storyBox.hidden = false;
     this.qrFrame.hidden = false;
     this.boardBox.hidden = false;
@@ -230,15 +234,25 @@ export class ProofCardOverlay {
       ? 'FULL BREACH x2'
       : (snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`);
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
-    this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, this.baseBoard);
+    this.deltaEl.textContent =
+      this.baseBoard.length === 0 && this.currentEntry.score === 0
+        ? 'GRAB A SHARD OR CORE TO CLAIM #1'
+        : computeRankDeltaText(this.currentEntry, this.baseBoard);
     this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
 
+    const storyStatus = fullBreach
+      ? 'CLEAR'
+      : snapshot.bannerText?.startsWith('TIME EXPIRED')
+        ? 'TIME EXPIRED'
+        : snapshot.bannerText?.startsWith('TIME CAP')
+          ? 'TIME CAP'
+          : 'CAUGHT';
     this.storyText = formatRunStoryGrid(
       snapshot.history,
       snapshot.seedKey,
       this.currentEntry.score,
       totalTimeS,
-      fullBreach,
+      storyStatus,
     );
     this.storyPre.textContent = this.storyText;
     this.copyBtn.textContent = 'COPY';

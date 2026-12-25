@@ -235,7 +235,7 @@ export function formatRunStoryGrid(
   seedKey: string,
   totalScore: number,
   totalTimeS: number,
-  fullBreach: boolean,
+  endReason: 'CLEAR' | 'TIME EXPIRED' | 'TIME CAP' | 'CAUGHT',
 ): string {
   const byRound = new Map<RoundNumber, RoundHistoryEntry>();
   for (const entry of history) {
@@ -243,9 +243,8 @@ export function formatRunStoryGrid(
   }
 
   const totalGrazes = history.reduce((sum, entry) => sum + entry.grazes, 0);
-  const statusTag = fullBreach ? 'BREACH x2' : 'CAUGHT';
   const lines: string[] = [
-    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${statusTag} (${totalTimeS.toFixed(1)}s ⚡${totalGrazes})`,
+    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${endReason} (${totalTimeS.toFixed(1)}s ⚡${totalGrazes})`,
   ];
 
   for (let r = 1; r <= TOTAL_ROUNDS; r++) {

@@ -209,13 +209,14 @@ describe('booth leaderboard & share helpers', () => {
       { round: 2, cleared: true, secondsRemaining: 5.1, grazes: 1, shardsCollected: 0, bankedScore: 2200 },
       { round: 3, cleared: false, secondsRemaining: 0, grazes: 0, shardsCollected: 0, bankedScore: 0 },
     ];
-    const grid = formatRunStoryGrid(history, '2026-12-25-09', 5000, 32.5, false);
+    const grid = formatRunStoryGrid(history, '2026-12-25-09', 5000, 32.5, 'TIME EXPIRED');
     const lines = grid.split('\n');
     expect(lines).toHaveLength(5);
     expect(lines[0]).toContain('2026-12-25-09');
     expect(lines[0]).toContain('5,000pts');
     expect(lines[0]).toContain('32.5s');
     expect(lines[0]).toContain('⚡3');
+    expect(lines[0]).toContain('TIME EXPIRED');
     expect(lines[1]).toContain('🟩');
     expect(lines[1]).toContain('◆');
     expect(lines[1]).toContain('⚡2');
@@ -228,10 +229,10 @@ describe('booth leaderboard & share helpers', () => {
       '2026-12-25-09',
       22000,
       36.3,
-      true,
+      'CLEAR',
     );
     expect(fullGrid.split('\n')).toHaveLength(5);
-    expect(fullGrid).toContain('BREACH x2');
+    expect(fullGrid).toContain('CLEAR');
     expect(fullGrid).toContain('◆◆◆');
 
     const url = buildResultShareUrl('https://mirror-breach.pages.dev/play?old=1#hash', {
@@ -250,6 +251,14 @@ describe('booth leaderboard & share helpers', () => {
     expect(parsed.searchParams.get('rounds')).toBe('4');
     expect(parsed.searchParams.get('grazes')).toBe('6');
   });
+
+  it.each(['CLEAR', 'TIME EXPIRED', 'TIME CAP', 'CAUGHT'] as const)(
+    'uses %s as the Run-Story Grid end reason',
+    (status) => {
+      const header = formatRunStoryGrid([], '2026-12-25-09', 0, 0, status).split('\n')[0];
+      expect(header).toContain(` ${status} `);
+    },
+  );
 });
 
 describe('zero-dependency QR encoder', () => {
@@ -851,6 +860,43 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     expect(canvas.hidden).toBe(true);
   });
 
+  it('uses the single-column shared-card class only while showing a shared result', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      const layout = dom.byClass.get('.proof-card')!;
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
+      expect(layout.classList.contains('proof-card--shared')).toBe(true);
+      card.show(makeSnapshot({}), []);
+      expect(layout.classList.contains('proof-card--shared')).toBe(false);
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('prompts zero-point runs to collect a shard or core when the board is empty', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      card.show(makeSnapshot({ phase: 'caught', bankedScore: 0 }), []);
+      expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR CORE TO CLAIM #1');
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
   it('requires 3 initials, handles Escape/failed storage, and displays timeout/R4 copy accurately', () => {
     const dom = makeFakeDom();
     const prevDoc = (globalThis as { document?: unknown }).document;
@@ -882,15 +928,27 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const note = dom.byClass.get('.proof-saved-note')!;
       const outcome = dom.byClass.get('.proof-outcome')!;
       const stats = dom.byClass.get('.proof-stats')!;
+      const story = dom.byClass.get('.proof-story')!;
+      const delta = dom.byClass.get('.proof-delta')!;
+      const layout = dom.byClass.get('.proof-card')!;
 
-      // Timeout outcome uses engine failure banner instead of hardcoded CAUGHT.
+      // Timeout outcome and story use the engine's actual end reason.
       card.show(makeSnapshot({ phase: 'caught', round: 1, bannerText: 'TIME EXPIRED — ROUND 1' }), board);
       expect(outcome.textContent).toBe('TIME EXPIRED — ROUND 1');
       expect(stats.textContent).toContain('1 GRAZE  |');
+      expect(story.textContent?.split('\n')[0]).toContain(' TIME EXPIRED ');
+      card.show(makeSnapshot({ phase: 'caught', bannerText: 'TIME CAP — 60s REACHED' }), board);
+      expect(story.textContent?.split('\n')[0]).toContain(' TIME CAP ');
+      card.show(makeSnapshot({ phase: 'caught', bannerText: null }), board);
+      expect(story.textContent?.split('\n')[0]).toContain(' CAUGHT ');
+      card.show(makeSnapshot({ phase: 'summary' }), board);
+      expect(story.textContent?.split('\n')[0]).toContain(' CLEAR ');
 
       card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
+      expect(layout.classList.contains('proof-card--shared')).toBe(true);
       expect(stats.textContent).toContain('1 GRAZE  |');
       card.show(makeSnapshot({ history: [{ ...makeSnapshot({}).history[0]!, grazes: 2 }] }), board);
+      expect(layout.classList.contains('proof-card--shared')).toBe(false);
       expect(stats.textContent).toContain('2 GRAZES  |');
 
       // Empty and partial initials rejected on both Enter and button click with retained focus.

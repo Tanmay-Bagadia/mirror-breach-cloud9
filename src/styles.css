@@ -626,6 +626,11 @@ body {
   box-shadow: 8px 8px 0 var(--mb-ink);
 }
 
+.proof-card.proof-card--shared {
+  grid-template-columns: 1fr;
+  max-width: 440px;
+}
+
 .proof-backdrop[data-outcome='breach'] .proof-card {
   border-top-color: var(--mb-gold);
 }
