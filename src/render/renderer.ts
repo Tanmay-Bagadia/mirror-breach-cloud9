@@ -131,7 +131,10 @@ export class CanvasRenderer {
     this.comboSpring.step(dt);
     this.hitstopFlashAlpha = Math.max(0, this.hitstopFlashAlpha - dt * 4.5);
 
-    const playerPos = interpolatePos(snapshot.prevPlayerPos, snapshot.playerPos, alpha);
+    const playerPos =
+      snapshot.phase === 'playing' || snapshot.phase === 'attract'
+        ? interpolatePos(snapshot.prevPlayerPos, snapshot.playerPos, alpha)
+        : snapshot.playerPos;
     if (snapshot.phase === 'playing' || snapshot.phase === 'attract') {
       if (
         this.lastPlayerPos === null ||
@@ -1007,7 +1010,7 @@ export class CanvasRenderer {
       this.drawTacticalBanner(ctx, `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`, 126, PALETTE.cyan);
     }
 
-    if (snapshot.phase === 'attract') {
+    if (snapshot.isAttract) {
       this.drawStatusPill(ctx, 'ATTRACT MODE — PRESS ANY KEY TO BREACH', WORLD_HEIGHT - 44, PALETTE.cyan);
     } else if (snapshot.phase === 'caught') {
       this.drawTacticalBanner(ctx, snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`, WORLD_HEIGHT / 2 - 20, PALETTE.crimson);
