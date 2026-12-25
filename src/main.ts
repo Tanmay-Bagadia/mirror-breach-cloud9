@@ -138,6 +138,13 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   if (proofCard.isTypingInitials()) {
     return;
   }
+  const target = event.target as (EventTarget & { matches?: (selectors: string) => boolean }) | null;
+  if (
+    event.key === 'Tab' ||
+    target?.matches?.('button, input, textarea, select, a[href], [contenteditable="true"]')
+  ) {
+    return;
+  }
 
   if (MOVEMENT_CODES.has(event.code) || event.code === 'Space') {
     event.preventDefault();

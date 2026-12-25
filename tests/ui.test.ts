@@ -863,6 +863,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
   it('uses the single-column shared-card class only while showing a shared result', () => {
     const dom = makeFakeDom();
     const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWindow = (globalThis as { window?: unknown }).window;
     (globalThis as { document?: unknown }).document = dom.doc;
     try {
       const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
@@ -870,11 +871,26 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onLeaderboardUpdated: () => {},
       });
       const layout = dom.byClass.get('.proof-card')!;
+      const playNote = dom.byClass.get('.proof-play-note');
+      let coarsePointer = false;
+      (globalThis as { window?: unknown }).window = {
+        location: { href: 'https://mirror-breach.app/' },
+        matchMedia: (query: string) => ({ matches: coarsePointer && query === '(pointer: coarse)' }),
+      };
       card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
       expect(layout.classList.contains('proof-card--shared')).toBe(true);
+      expect(playNote).toBeDefined();
+      expect(playNote?.hidden).toBe(true);
+      coarsePointer = true;
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
+      expect(playNote?.textContent).toContain('desktop or booth keyboard');
+      expect(playNote?.hidden).toBe(false);
       card.show(makeSnapshot({}), []);
       expect(layout.classList.contains('proof-card--shared')).toBe(false);
+      expect(playNote?.hidden).toBe(true);
     } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWindow;
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;
     }
@@ -890,7 +906,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onLeaderboardUpdated: () => {},
       });
       card.show(makeSnapshot({ phase: 'caught', bankedScore: 0 }), []);
-      expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR CORE TO CLAIM #1');
+      expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1');
     } finally {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;
@@ -1006,7 +1022,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(note.textContent).toContain('SAVED AB1 TO 2026-12-25-09');
       expect(loadLeaderboard('2026-12-25-09', mem)[0]?.initials).toBe('AB1');
 
-      // HUD keeps banner inside reserved topRoot, shows attract instruction, objective switch, and R4 tally.
+      // HUD keeps the Attract hook in the reserved strip and the controls below the playfield.
       const hud = new HudOverlay(topRoot as unknown as HTMLElement, stageRoot as unknown as HTMLElement, {
         onToggleMute: () => {},
         onStartFromAttract: () => {},
@@ -1014,11 +1030,15 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const bannerSlot = dom.byClass.get('.hud-banner-slot')!;
       const bannerEl = dom.byClass.get('.hud-banner')!;
       const attractCta = dom.byClass.get('.attract-cta-wrap')!;
+      const attractPrompt = dom.byClass.get('.attract-prompt')!;
+      const topBar = dom.byClass.get('.hud-topbar')!;
       expect(topRoot.children.includes(bannerSlot)).toBe(true);
       expect(stageRoot.children.includes(bannerEl)).toBe(false);
 
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false);
-      expect(bannerEl.textContent).toBe('WASD / arrows · take the large gold core → exit · avoid red');
+      expect(topBar.dataset.mode).toBe('attract');
+      expect(bannerEl.textContent).toBe('YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT');
+      expect(attractPrompt.textContent).toBe('PRESS SPACE OR A MOVEMENT KEY TO BREACH');
       expect(attractCta.hidden).toBe(false);
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false, true);
       expect(attractCta.hidden).toBe(true);
@@ -1026,6 +1046,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(attractCta.hidden).toBe(false);
 
       hud.update(makeSnapshot({ phase: 'playing', coreCollected: false }), board, false);
+      expect(topBar.dataset.mode).toBe('player');
       expect(bannerEl.textContent).toContain('GOLD CORE');
       hud.update(makeSnapshot({ phase: 'playing', coreCollected: true }), board, false);
       expect(bannerEl.textContent).toContain('EXIT');
@@ -1042,14 +1063,22 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const paceTitle = dom.byClass.get('.hud-pace-title')!;
       const paceFill = dom.byClass.get('.hud-pace-fill')!;
       const paceLabel = dom.byClass.get('.hud-pace-label')!;
+      const scoreLabel = dom.byClass.get('.hud-score-label')!;
       const attractList = dom.byClass.get('.attract-list')!;
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract', bankedScore: 0 }), [], false);
-      expect(paceTitle.textContent).toBe('VAULT RECORD: UNCLAIMED');
+      expect(paceTitle.textContent).toBe('DEMO PACE');
+      expect(scoreLabel.textContent).toBe('DEMO SCORE');
       expect(paceFill.style.width).toBe('0.0%');
       expect(paceFill.dataset.leading).toBe('false');
       expect(attractList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
 
+      hud.update(makeSnapshot({ isAttract: true, phase: 'rewinding', bankedScore: 20000 }), board, false);
+      expect(scoreLabel.textContent).toBe('DEMO SCORE');
+      expect(paceTitle.textContent).toBe('DEMO PACE');
+      expect(paceLabel.textContent).not.toContain('NEW #1');
+
       hud.update(makeSnapshot({ phase: 'playing', bankedScore: 2400 }), [], false);
+      expect(scoreLabel.textContent).toBe('SCORE');
       expect(paceTitle.textContent).toBe('VAULT RECORD: UNCLAIMED');
       expect(paceFill.style.width).toBe('100.0%');
       expect(paceFill.dataset.leading).toBe('true');

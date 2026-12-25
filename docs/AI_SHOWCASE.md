@@ -57,3 +57,8 @@
 - **Branch / Commit:** `main` @ `4b41702`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 32/40 lines
 - **Tests:** Test Files  12 passed (12) | Tests  119 passed (119) | Duration  3.35s (transform 530ms, setup 0ms, collect 1.64s, tests 3.50s, environment 1ms, prepare 357ms)
+
+## Booth UX Audit — 2026-12-25
+- Replaced the top Attract instructions with the replay hook, kept key hints on the bottom bar, and labeled demo score/pace separately without false `NEW #1` claims during rewind.
+- Added coarse-pointer keyboard guidance to shared-result QR cards and corrected the empty-board hint to distinguish shards from the core-to-exit objective.
+- Kept Tab and focused controls out of gameplay hotkeys, clarified the supported Attract start keys, and verified the behaviors with RED→GREEN Vitest coverage.

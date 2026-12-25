@@ -123,6 +123,12 @@ body {
   flex-wrap: wrap;
 }
 
+.hud-topbar[data-mode='attract'] .hud-key-hint,
+.hud-topbar[data-mode='attract'] .hud-dash-meter,
+.hud-topbar[data-mode='attract'] .hud-mute-btn kbd {
+  display: none;
+}
+
 .hud-round-meta {
   font-family: var(--mb-mono);
   font-size: 12px;
@@ -699,6 +705,18 @@ body {
   font-family: var(--mb-mono);
   font-size: 12px;
   font-weight: 800;
+  color: var(--mb-ink);
+}
+
+.proof-play-note {
+  padding: 8px 12px;
+  background-color: var(--mb-gold-soft);
+  border: 2px solid var(--mb-ink);
+  border-left: 6px solid var(--mb-gold);
+  font-family: var(--mb-mono);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
   color: var(--mb-ink);
 }
 

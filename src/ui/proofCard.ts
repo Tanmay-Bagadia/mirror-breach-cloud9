@@ -32,6 +32,7 @@ export class ProofCardOverlay {
   private readonly scoreEl: HTMLElement;
   private readonly deltaEl: HTMLElement;
   private readonly statsEl: HTMLElement;
+  private readonly playNote: HTMLElement;
   private readonly initialsSection: HTMLElement;
   private readonly initialsInput: HTMLInputElement;
   private readonly saveInitialsBtn: HTMLButtonElement;
@@ -70,6 +71,7 @@ export class ProofCardOverlay {
           </div>
           <div class="proof-delta">NEW #1 BOOTH RECORD!</div>
           <div class="proof-stats"></div>
+          <div class="proof-play-note" hidden></div>
 
           <div class="proof-initials" hidden>
             <label class="proof-initials-label" for="proof-initials-input">TOP 5 INITIALS (3 CHARACTERS)</label>
@@ -120,6 +122,8 @@ export class ProofCardOverlay {
     this.scoreEl = this.backdrop.querySelector('.proof-score')!;
     this.deltaEl = this.backdrop.querySelector('.proof-delta')!;
     this.statsEl = this.backdrop.querySelector('.proof-stats')!;
+    this.playNote = this.backdrop.querySelector('.proof-play-note')!;
+    this.playNote.textContent = 'Playing requires a desktop or booth keyboard (WASD / arrows).';
     this.initialsSection = this.backdrop.querySelector('.proof-initials')!;
     this.initialsInput = this.backdrop.querySelector('.proof-initials-input')!;
     this.saveInitialsBtn = this.backdrop.querySelector('.proof-save-btn')!;
@@ -191,6 +195,7 @@ export class ProofCardOverlay {
     this.outcomeTag.textContent = 'SHARED RESULT';
     this.scoreEl.textContent = `${result.score.toLocaleString('en-US')} PTS`;
     this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
+    this.playNote.hidden = !(typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
     this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${formatGrazes(result.grazes)}  |  SEED ${result.seedKey}`;
 
     this.initialsSection.hidden = true;
@@ -207,6 +212,7 @@ export class ProofCardOverlay {
     this.isOpen = true;
     this.entrySaved = false;
     this.card.classList.remove('proof-card--shared');
+    this.playNote.hidden = true;
     this.storyBox.hidden = false;
     this.qrFrame.hidden = false;
     this.boardBox.hidden = false;
@@ -236,7 +242,7 @@ export class ProofCardOverlay {
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
     this.deltaEl.textContent =
       this.baseBoard.length === 0 && this.currentEntry.score === 0
-        ? 'GRAB A SHARD OR CORE TO CLAIM #1'
+        ? 'GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1'
         : computeRankDeltaText(this.currentEntry, this.baseBoard);
     this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
 

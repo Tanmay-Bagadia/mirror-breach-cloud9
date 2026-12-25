@@ -88,7 +88,35 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
     const keydown = windowListeners.get('keydown');
     expect(keydown).toBeDefined();
     keydown!({
+      code: 'Tab',
+      key: 'Tab',
+      repeat: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    nowMs = 10;
+    frames.shift()?.(nowMs);
+    expect(rendered.snapshot?.isAttract).toBe(true);
+
+    keydown!({
       code: 'Space',
+      key: ' ',
+      target: { matches: (selector: string) => selector.includes('button') },
+      repeat: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      preventDefault: () => {},
+    } as unknown as KeyboardEvent);
+    nowMs = 20;
+    frames.shift()?.(nowMs);
+    expect(rendered.snapshot?.isAttract).toBe(true);
+
+    keydown!({
+      code: 'Space',
+      key: ' ',
       repeat: false,
       metaKey: false,
       ctrlKey: false,
@@ -96,7 +124,7 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
       preventDefault: () => {},
     } as KeyboardEvent);
 
-    nowMs = 10;
+    nowMs = 30;
     frames.shift()?.(nowMs);
     expect(rendered.snapshot?.phase).toBe('playing');
     expect(rendered.snapshot?.isAttract).toBe(false);

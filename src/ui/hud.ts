@@ -13,6 +13,7 @@ export class HudOverlay {
   private readonly muteBtn: HTMLButtonElement;
   private readonly timerValue: HTMLElement;
   private readonly timerPod: HTMLElement;
+  private readonly scoreLabel: HTMLElement;
   private readonly paceTitle: HTMLElement;
   private readonly paceLabel: HTMLElement;
   private readonly paceFill: HTMLElement;
@@ -88,6 +89,7 @@ export class HudOverlay {
     this.muteBtn = this.topBar.querySelector('.hud-mute-btn')!;
     this.timerValue = this.topBar.querySelector('.hud-timer-value')!;
     this.timerPod = this.topBar.querySelector('.hud-timer-pod')!;
+    this.scoreLabel = this.topBar.querySelector('.hud-score-label')!;
     this.paceTitle = this.topBar.querySelector('.hud-pace-title')!;
     this.paceLabel = this.topBar.querySelector('.hud-pace-label')!;
     this.paceFill = this.topBar.querySelector('.hud-pace-fill')!;
@@ -122,7 +124,7 @@ export class HudOverlay {
       </div>
       <div class="attract-cta-wrap">
         <div class="attract-controls-hint">WASD/ARROWS MOVE · SPACE/SHIFT DASH · R RESET · M AUDIO</div>
-        <button type="button" class="attract-prompt">PRESS ANY KEY TO BREACH</button>
+        <button type="button" class="attract-prompt"></button>
       </div>
     `;
     stageRoot.appendChild(this.attractEl);
@@ -131,6 +133,7 @@ export class HudOverlay {
     this.attractSeed = this.attractEl.querySelector('.attract-seed')!;
     this.attractCta = this.attractEl.querySelector('.attract-cta-wrap')!;
     this.attractPromptBtn = this.attractEl.querySelector('.attract-prompt')!;
+    this.attractPromptBtn.textContent = 'PRESS SPACE OR A MOVEMENT KEY TO BREACH';
     this.attractPromptBtn.addEventListener('click', () => {
       callbacks.onStartFromAttract();
     });
@@ -142,6 +145,7 @@ export class HudOverlay {
     muted: boolean,
     sharedResultVisible = false,
   ): void {
+    this.topBar.dataset.mode = snapshot.isAttract ? 'attract' : 'player';
     const modeTag = snapshot.isAttract ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
     this.roundMeta.textContent = `R${snapshot.round}/${TOTAL_ROUNDS}  ${modeTag}`;
 
@@ -158,9 +162,20 @@ export class HudOverlay {
     this.timerPod.dataset.urgent = urgent ? 'true' : 'false';
 
     this.scoreValue.textContent = snapshot.bankedScore.toLocaleString('en-US');
+    this.scoreLabel.textContent = snapshot.isAttract ? 'DEMO SCORE' : 'SCORE';
 
     const recordScore = board[0]?.score;
-    if (recordScore === undefined) {
+    if (snapshot.isAttract) {
+      const demoScore = Math.max(0, snapshot.bankedScore);
+      const target = Math.max(1, recordScore ?? demoScore);
+      const pct = Math.min(100, (demoScore / target) * 100);
+      this.paceTitle.textContent = 'DEMO PACE';
+      this.paceFill.style.width = `${pct.toFixed(1)}%`;
+      this.paceFill.dataset.leading = 'false';
+      this.paceLabel.textContent = recordScore === undefined
+        ? `${demoScore.toLocaleString('en-US')} PTS`
+        : `${demoScore.toLocaleString('en-US')} / ${Math.max(1, recordScore).toLocaleString('en-US')}`;
+    } else if (recordScore === undefined) {
       const liveScore = Math.max(0, snapshot.bankedScore);
       const target = Math.max(1, liveScore);
       const pct = Math.min(100, (liveScore / target) * 100);
@@ -197,7 +212,7 @@ export class HudOverlay {
     let banner: string | null = null;
     let accent = 'cyan';
     if (snapshot.isAttract) {
-      banner = 'WASD / arrows · take the large gold core → exit · avoid red';
+      banner = 'YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT';
       accent = 'muted';
     } else if (
       snapshot.bannerText &&
