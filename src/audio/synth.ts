@@ -132,6 +132,7 @@ export interface AudioParamLike {
 
 export interface AudioNodeLike {
   connect(destination: AudioNodeLike): AudioNodeLike;
+  disconnect?(): void;
 }
 
 export interface GainNodeLike extends AudioNodeLike {
@@ -141,6 +142,7 @@ export interface GainNodeLike extends AudioNodeLike {
 export interface OscillatorNodeLike extends AudioNodeLike {
   type: OscillatorType;
   readonly frequency: AudioParamLike;
+  onended?: (() => void) | null;
   start(when?: number): void;
   stop(when?: number): void;
 }
@@ -159,6 +161,7 @@ export interface AudioBufferLike {
 export interface AudioBufferSourceNodeLike extends AudioNodeLike {
   buffer: AudioBufferLike | null;
   loop: boolean;
+  onended?: (() => void) | null;
   start(when?: number): void;
   stop(when?: number): void;
 }
@@ -366,6 +369,7 @@ export class SoundEngine {
     decayS: number,
     peakGain: number,
     destination: AudioNodeLike,
+    onEnded?: () => void,
   ): void {
     if (!this.ctx) return;
     const osc = this.ctx.createOscillator();
@@ -387,6 +391,11 @@ export class SoundEngine {
 
     osc.connect(gain);
     gain.connect(destination);
+    osc.onended = () => {
+      osc.disconnect?.();
+      gain.disconnect?.();
+      onEnded?.();
+    };
     osc.start(startTime);
     osc.stop(endTime + 0.01);
   }
@@ -400,6 +409,7 @@ export class SoundEngine {
     attackS: number,
     decayS: number,
     peakGain: number,
+    onEnded?: () => void,
   ): void {
     if (!this.ctx || !this.inputNode || !this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
@@ -423,6 +433,12 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.inputNode);
+    src.onended = () => {
+      src.disconnect?.();
+      filter.disconnect?.();
+      gain.disconnect?.();
+      onEnded?.();
+    };
     src.start(startTime);
     src.stop(endTime + 0.01);
   }
@@ -490,6 +506,7 @@ export class SoundEngine {
       0.03,
       REWIND_DURATION_S - 0.03,
       0.22,
+      () => filter.disconnect?.(),
     );
   }
 
@@ -504,7 +521,7 @@ export class SoundEngine {
     filter.connect(this.inputNode);
 
     this.spawnTone('sawtooth', 1046.5, 440, now, 0.004, 0.06, 0.2, filter);
-    this.spawnTone('square', 880, 920, now + 0.06, 0.003, 0.06, 0.14, filter);
+    this.spawnTone('square', 880, 920, now + 0.06, 0.003, 0.06, 0.14, filter, () => filter.disconnect?.());
   }
 
   /** Gritty descending synth burst on detection/timeout. */
@@ -517,7 +534,7 @@ export class SoundEngine {
     filter.frequency.exponentialRampToValueAtTime(180, now + 0.38);
     filter.connect(this.inputNode);
 
-    this.spawnTone('sawtooth', 260, 48, now, 0.008, 0.37, 0.26, filter);
+    this.spawnTone('sawtooth', 260, 48, now, 0.008, 0.37, 0.26, filter, () => filter.disconnect?.());
     this.spawnTone('sawtooth', 274, 52, now, 0.008, 0.35, 0.18, filter);
     this.spawnNoise('lowpass', 1200, 160, 1.4, now, 0.005, 0.28, 0.24);
   }

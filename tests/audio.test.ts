@@ -55,13 +55,21 @@ function makeFakeAudioContext() {
     freqCalls: Array<{ method: string; value: number; time: number }>;
     startedAt: number | null;
     stoppedAt: number | null;
+    disconnectCalls: number;
+    onended: (() => void) | null;
   }> = [];
   const filters: Array<{
     type: BiquadFilterType;
     freqCalls: Array<{ method: string; value: number; time: number }>;
+    disconnectCalls: number;
   }> = [];
   const noiseStarts: number[] = [];
-  const gainNodes: Array<{ param: AudioParamLike; calls: Array<{ method: string; value: number; time: number }> }> = [];
+  const noiseSources: Array<{ disconnectCalls: number; onended: (() => void) | null }> = [];
+  const gainNodes: Array<{
+    param: AudioParamLike;
+    calls: Array<{ method: string; value: number; time: number }>;
+    disconnectCalls: number;
+  }> = [];
   let resumeCalls = 0;
   let limiterCreated = false;
   let currentTime = 1.0;
@@ -81,8 +89,15 @@ function makeFakeAudioContext() {
     },
     createGain(): GainNodeLike {
       const g = makeParam(1);
-      gainNodes.push(g);
-      return { gain: g.param, connect: (d) => d };
+      const record = { ...g, disconnectCalls: 0 };
+      gainNodes.push(record);
+      return {
+        gain: g.param,
+        connect: (d) => d,
+        disconnect: () => {
+          record.disconnectCalls += 1;
+        },
+      } as GainNodeLike;
     },
     createOscillator(): OscillatorNodeLike {
       const freq = makeParam(440);
@@ -91,6 +106,8 @@ function makeFakeAudioContext() {
         freqCalls: freq.calls,
         startedAt: null as number | null,
         stoppedAt: null as number | null,
+        disconnectCalls: 0,
+        onended: null as (() => void) | null,
       };
       oscillators.push(record);
       return {
@@ -100,20 +117,29 @@ function makeFakeAudioContext() {
         set type(v: OscillatorType) {
           record.type = v;
         },
+        get onended() {
+          return record.onended;
+        },
+        set onended(v: (() => void) | null) {
+          record.onended = v;
+        },
         frequency: freq.param,
         connect: (d) => d,
+        disconnect() {
+          record.disconnectCalls += 1;
+        },
         start(when = 0) {
           record.startedAt = when;
         },
         stop(when = 0) {
           record.stoppedAt = when;
         },
-      };
+      } as OscillatorNodeLike;
     },
     createBiquadFilter(): BiquadFilterNodeLike {
       const freq = makeParam(1000);
       const q = makeParam(1);
-      const record = { type: 'lowpass' as BiquadFilterType, freqCalls: freq.calls };
+      const record = { type: 'lowpass' as BiquadFilterType, freqCalls: freq.calls, disconnectCalls: 0 };
       filters.push(record);
       return {
         get type() {
@@ -122,10 +148,13 @@ function makeFakeAudioContext() {
         set type(v: BiquadFilterType) {
           record.type = v;
         },
+        disconnect() {
+          record.disconnectCalls += 1;
+        },
         frequency: freq.param,
         Q: q.param,
         connect: (d) => d,
-      };
+      } as BiquadFilterNodeLike;
     },
     createBuffer(_channels: number, length: number): AudioBufferLike {
       const data = new Float32Array(length);
@@ -135,17 +164,28 @@ function makeFakeAudioContext() {
       };
     },
     createBufferSource(): AudioBufferSourceNodeLike {
+      const record = { disconnectCalls: 0, onended: null as (() => void) | null };
+      noiseSources.push(record);
       return {
         buffer: null,
         loop: false,
+        get onended() {
+          return record.onended;
+        },
+        set onended(v: (() => void) | null) {
+          record.onended = v;
+        },
         connect: (d) => d,
+        disconnect() {
+          record.disconnectCalls += 1;
+        },
         start(when = 0) {
           noiseStarts.push(when);
         },
         stop() {
           // no-op
         },
-      };
+      } as AudioBufferSourceNodeLike;
     },
     createDynamicsCompressor(): DynamicsCompressorNodeLike {
       limiterCreated = true;
@@ -165,11 +205,16 @@ function makeFakeAudioContext() {
     oscillators,
     filters,
     noiseStarts,
+    noiseSources,
     gainNodes,
     getResumeCalls: () => resumeCalls,
     wasLimiterCreated: () => limiterCreated,
     advanceTime: (dtS: number) => {
       currentTime += dtS;
+    },
+    finishScheduledSources: () => {
+      for (const oscillator of oscillators) oscillator.onended?.();
+      for (const source of noiseSources) source.onended?.();
     },
   };
 }
@@ -229,6 +274,20 @@ describe('VoiceLimiter', () => {
 });
 
 describe('SoundEngine safety & event synthesis', () => {
+  it('disconnects transient audio nodes when scheduled sources finish', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({ createContext: () => fake.ctx, random: () => 0.5 });
+    engine.unlock();
+    engine.consumeEvents([{ type: 'rewind_start', round: 1 }]);
+
+    fake.finishScheduledSources();
+
+    expect(fake.oscillators[0]?.disconnectCalls).toBe(1);
+    expect(fake.noiseSources[0]?.disconnectCalls).toBe(1);
+    expect(fake.gainNodes.slice(1).every((node) => node.disconnectCalls === 1)).toBe(true);
+    expect(fake.filters.every((filter) => filter.disconnectCalls === 1)).toBe(true);
+  });
+
   it('safely no-ops when AudioContext is unavailable in headless environments', () => {
     const engine = new SoundEngine({ createContext: () => null });
     expect(engine.isUnlocked()).toBe(false);

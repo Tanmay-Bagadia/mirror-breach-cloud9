@@ -28,3 +28,7 @@
 - **Branch / Commit:** `main` @ `3f32c9e`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
 - **Tests:** Test Files  11 passed (11) | Tests  62 passed (62) | Duration  1.18s (transform 330ms, setup 0ms, collect 1.25s, tests 1.12s, environment 1ms, prepare 311ms)
+
+### M4 Audio Audit — 2026-12-25
+- **Relay:** 11 files / 63 tests PASS; `HANDOFF.md` 29/40 lines.
+- Audit caught transient oscillator, gain, and filter nodes remaining connected after scheduled sounds ended; source-ended handlers now disconnect each completed voice graph (RED→GREEN regression test).
