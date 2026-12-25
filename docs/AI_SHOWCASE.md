@@ -37,3 +37,8 @@
 - **Branch / Commit:** `main` @ `cd15a40`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 27/40 lines
 - **Tests:** Test Files  12 passed (12) | Tests  68 passed (68) | Duration  1.18s (transform 399ms, setup 0ms, collect 1.49s, tests 1.14s, environment 1ms, prepare 344ms)
+
+## P0-Polish — 2026-12-25T10:04:37.348Z
+- **Branch / Commit:** `main` @ `ed06b79`
+- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 35/40 lines
+- **Tests:** Test Files  12 passed (12) | Tests  79 passed (79) | Duration  2.68s (transform 596ms, setup 0ms, collect 1.56s, tests 2.62s, environment 1ms, prepare 469ms)
