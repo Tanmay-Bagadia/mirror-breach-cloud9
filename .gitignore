@@ -12,6 +12,9 @@ Thumbs.db
 *.tmp
 *.log
 
+# Auto-generated relay packet
+docs/REVIEW_PACKET.md
+
 # Transient JetBrains IDE Caches (keep .idea/, .air/, .junie/ tracked)
 .idea/workspace.xml
 .idea/shelf/
