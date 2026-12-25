@@ -16,6 +16,18 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
+export interface SharedResult {
+  readonly seedKey: string;
+  readonly score: number;
+  readonly roundsCleared: number;
+  readonly grazes: number;
+}
+
+const SEED_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})$/;
+const UINT_RE = /^\d+$/;
+const MAX_SHARED_SCORE = 1_000_000;
+const MAX_SHARED_GRAZES = 999;
+
 export const LEADERBOARD_LIMIT = 5;
 const STORAGE_PREFIX = 'mirror-breach:lb:';
 
@@ -251,6 +263,71 @@ export function formatRunStoryGrid(
   }
 
   return lines.join('\n');
+}
+
+function isValidSeedKey(seed: string): boolean {
+  const match = SEED_KEY_RE.exec(seed);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day, hour));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day &&
+    probe.getUTCHours() === hour
+  );
+}
+
+function parseBoundedInt(raw: string | null, min: number, max: number): number | null {
+  if (raw === null || !UINT_RE.test(raw)) return null;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) return null;
+  return value;
+}
+
+export function parseSharedResult(search: string): SharedResult | null {
+  const params = new URLSearchParams(search);
+  const seed = params.get('seed');
+  if (!seed || !isValidSeedKey(seed)) return null;
+  const score = parseBoundedInt(params.get('score'), 0, MAX_SHARED_SCORE);
+  const roundsCleared = parseBoundedInt(params.get('rounds'), 0, TOTAL_ROUNDS);
+  const grazes = parseBoundedInt(params.get('grazes'), 0, MAX_SHARED_GRAZES);
+  if (score === null || roundsCleared === null || grazes === null) return null;
+  return { seedKey: seed, score, roundsCleared, grazes };
+}
+
+function normalizePublicShareBase(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      /^127\.\d+\.\d+\.\d+$/.test(host)
+    ) {
+      return null;
+    }
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveShareBaseUrl(currentHref: string, configuredBase?: string): string | null {
+  const trimmed = configuredBase?.trim();
+  if (trimmed) {
+    return normalizePublicShareBase(trimmed);
+  }
+  return normalizePublicShareBase(currentHref);
 }
 
 export function buildResultShareUrl(baseUrl: string, entry: LeaderboardEntry): string {

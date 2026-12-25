@@ -115,7 +115,7 @@ export class HudOverlay {
   }
 
   update(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[], muted: boolean): void {
-    const modeTag = snapshot.phase === 'attract' ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
+    const modeTag = snapshot.isAttract ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
     this.roundMeta.textContent = `R${snapshot.round}/${TOTAL_ROUNDS}  ${modeTag}`;
 
     if (this.lastMuted !== muted) {
@@ -126,7 +126,8 @@ export class HudOverlay {
     }
 
     this.timerValue.textContent = formatRoundTimer(snapshot.roundTimeRemainingS);
-    const urgent = snapshot.roundTimeRemainingS <= 4.0 && snapshot.phase === 'playing';
+    const urgent =
+      snapshot.roundTimeRemainingS <= 4.0 && snapshot.phase === 'playing' && !snapshot.isAttract;
     this.timerPod.dataset.urgent = urgent ? 'true' : 'false';
 
     this.scoreValue.textContent = snapshot.bankedScore.toLocaleString('en-US');
@@ -152,12 +153,13 @@ export class HudOverlay {
     let banner: string | null = null;
     let accent = 'cyan';
     if (
+      !snapshot.isAttract &&
       snapshot.bannerText &&
       (snapshot.phase === 'playing' || snapshot.phase === 'detonating' || snapshot.phase === 'rewinding')
     ) {
       banner = snapshot.bannerText;
       accent = snapshot.phase === 'detonating' ? 'gold' : 'cyan';
-    } else if (snapshot.phase === 'rewinding') {
+    } else if (!snapshot.isAttract && snapshot.phase === 'rewinding') {
       const nextRound = Math.min(TOTAL_ROUNDS, snapshot.round + 1);
       banner = `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`;
       accent = 'cyan';
@@ -174,8 +176,8 @@ export class HudOverlay {
       }
     }
 
-    // Attract Mode leaderboard & CTA
-    const isAttract = snapshot.phase === 'attract';
+    // Attract Mode leaderboard & CTA (remains visible through demo hitstop/rewind)
+    const isAttract = snapshot.isAttract;
     this.attractEl.hidden = !isAttract;
     if (isAttract) {
       const boardKey = `${snapshot.seedKey}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;

@@ -268,7 +268,7 @@ function maskBit(mask: number, row: number, col: number): boolean {
   }
 }
 
-function computePenalty(modules: readonly (readonly boolean[])[]): number {
+export function computePenalty(modules: readonly (readonly boolean[])[]): number {
   const size = modules.length;
   let penalty = 0;
 
@@ -306,6 +306,31 @@ function computePenalty(modules: readonly (readonly boolean[])[]): number {
         penalty += 3;
       }
     }
+  }
+
+  // Rule 3: finder-like 1:1:3:1:1 patterns with 4 light modules before or after (incl. quiet zone border)
+  const checkLineRule3 = (at: (idx: number) => boolean): void => {
+    for (let i = 0; i <= size - 7; i++) {
+      const isFinderCore =
+        at(i) &&
+        !at(i + 1) &&
+        at(i + 2) &&
+        at(i + 3) &&
+        at(i + 4) &&
+        !at(i + 5) &&
+        at(i + 6);
+      if (!isFinderCore) continue;
+      const leftLight = !at(i - 4) && !at(i - 3) && !at(i - 2) && !at(i - 1);
+      const rightLight = !at(i + 7) && !at(i + 8) && !at(i + 9) && !at(i + 10);
+      if (leftLight) penalty += 40;
+      if (rightLight) penalty += 40;
+    }
+  };
+  for (let r = 0; r < size; r++) {
+    checkLineRule3((c) => (c >= 0 && c < size ? (modules[r]![c] ?? false) : false));
+  }
+  for (let c = 0; c < size; c++) {
+    checkLineRule3((r) => (r >= 0 && r < size ? (modules[r]![c] ?? false) : false));
   }
 
   // Rule 4: dark ratio deviation from 50%

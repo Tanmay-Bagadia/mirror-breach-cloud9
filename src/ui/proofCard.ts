@@ -1,4 +1,4 @@
-import type { EngineSnapshot } from '../engine/types';
+import { TOTAL_ROUNDS, type EngineSnapshot } from '../engine/types';
 import {
   buildResultShareUrl,
   computeProjectedRank,
@@ -6,10 +6,12 @@ import {
   formatRunStoryGrid,
   insertLeaderboardEntry,
   qualifiesForTop5,
+  resolveShareBaseUrl,
   sanitizeInitials,
   saveLeaderboard,
   summarizeRunHistory,
   type LeaderboardEntry,
+  type SharedResult,
 } from './leaderboard';
 import { drawQrToCanvas } from './qr';
 
@@ -28,14 +30,18 @@ export class ProofCardOverlay {
   private readonly initialsInput: HTMLInputElement;
   private readonly saveInitialsBtn: HTMLButtonElement;
   private readonly savedNote: HTMLElement;
+  private readonly storyBox: HTMLElement;
   private readonly storyPre: HTMLPreElement;
   private readonly copyBtn: HTMLButtonElement;
   private readonly retryBtn: HTMLButtonElement;
+  private readonly qrFrame: HTMLElement;
   private readonly qrCanvas: HTMLCanvasElement;
   private readonly qrMeta: HTMLElement;
+  private readonly boardBox: HTMLElement;
   private readonly boardList: HTMLElement;
 
   private isOpen = false;
+  private mode: 'closed' | 'run' | 'shared' = 'closed';
   private currentEntry: LeaderboardEntry | null = null;
   private baseBoard: LeaderboardEntry[] = [];
   private activeBoard: LeaderboardEntry[] = [];
@@ -110,11 +116,14 @@ export class ProofCardOverlay {
     this.initialsInput = this.backdrop.querySelector('.proof-initials-input')!;
     this.saveInitialsBtn = this.backdrop.querySelector('.proof-save-btn')!;
     this.savedNote = this.backdrop.querySelector('.proof-saved-note')!;
+    this.storyBox = this.backdrop.querySelector('.proof-story-box')!;
     this.storyPre = this.backdrop.querySelector('.proof-story')!;
     this.copyBtn = this.backdrop.querySelector('.proof-copy-btn')!;
     this.retryBtn = this.backdrop.querySelector('.proof-retry-btn')!;
+    this.qrFrame = this.backdrop.querySelector('.proof-qr-frame')!;
     this.qrCanvas = this.backdrop.querySelector('.proof-qr-canvas')!;
     this.qrMeta = this.backdrop.querySelector('.proof-qr-meta')!;
+    this.boardBox = this.backdrop.querySelector('.proof-board')!;
     this.boardList = this.backdrop.querySelector('.proof-board-list')!;
 
     this.initialsInput.addEventListener('input', () => {
@@ -150,13 +159,43 @@ export class ProofCardOverlay {
     return this.isOpen;
   }
 
+  isSharedResult(): boolean {
+    return this.isOpen && this.mode === 'shared';
+  }
+
   isTypingInitials(): boolean {
     return this.isOpen && document.activeElement === this.initialsInput;
   }
 
+  showSharedResult(result: SharedResult): void {
+    this.mode = 'shared';
+    this.isOpen = true;
+    this.entrySaved = true;
+    this.currentEntry = null;
+
+    this.backdrop.dataset.outcome = result.roundsCleared === TOTAL_ROUNDS ? 'breach' : 'shared';
+    this.outcomeTag.textContent = 'SHARED RESULT';
+    this.scoreEl.textContent = `${result.score.toLocaleString('en-US')} PTS`;
+    this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
+    this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${result.grazes} GRAZES  |  SEED ${result.seedKey}`;
+
+    this.initialsSection.hidden = true;
+    this.savedNote.hidden = true;
+    this.storyBox.hidden = true;
+    this.qrFrame.hidden = true;
+    this.boardBox.hidden = true;
+    this.retryBtn.innerHTML = 'PLAY NOW';
+    this.backdrop.hidden = false;
+  }
+
   show(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[]): void {
+    this.mode = 'run';
     this.isOpen = true;
     this.entrySaved = false;
+    this.storyBox.hidden = false;
+    this.qrFrame.hidden = false;
+    this.boardBox.hidden = false;
+    this.retryBtn.innerHTML = 'RETRY <kbd>R</kbd>';
     this.baseBoard = board.map((e) => ({ ...e }));
     this.activeBoard = board.map((e) => ({ ...e }));
 
@@ -206,13 +245,25 @@ export class ProofCardOverlay {
       if (label) label.textContent = `RANK #${rank} — ENTER 3-LETTER INITIALS`;
     }
 
-    const baseUrl = typeof window !== 'undefined' ? window.location.href : 'https://mirror-breach.app/';
-    const shareUrl = buildResultShareUrl(baseUrl, this.currentEntry);
-    try {
-      drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4);
-      this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
-    } catch {
-      this.qrMeta.textContent = 'QR UNAVAILABLE';
+    const configuredBase = (import.meta as { env?: Record<string, string | undefined> }).env
+      ?.VITE_SHARE_BASE_URL;
+    const shareBase =
+      typeof window !== 'undefined'
+        ? resolveShareBaseUrl(window.location.href, configuredBase)
+        : resolveShareBaseUrl('https://mirror-breach.app/', configuredBase);
+    if (!shareBase) {
+      this.qrCanvas.hidden = true;
+      this.qrMeta.textContent = 'SET SHARE URL TO ENABLE QR';
+    } else {
+      const shareUrl = buildResultShareUrl(shareBase, this.currentEntry);
+      try {
+        drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4);
+        this.qrCanvas.hidden = false;
+        this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
+      } catch {
+        this.qrCanvas.hidden = true;
+        this.qrMeta.textContent = 'QR UNAVAILABLE';
+      }
     }
 
     this.renderBoard(this.activeBoard, null);
@@ -221,6 +272,7 @@ export class ProofCardOverlay {
 
   hide(): void {
     if (!this.isOpen) return;
+    this.mode = 'closed';
     this.isOpen = false;
     this.backdrop.hidden = true;
     this.initialsInput.blur();

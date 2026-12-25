@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getHourlySeedKey, hashSeedKey, mulberry32 } from '../src/engine/rng';
 import { generateArena, isArenaReachable } from '../src/engine/arena';
+import { MirrorBreachSimulation } from '../src/engine/simulation';
 import { WORLD_HEIGHT, WORLD_WIDTH, type RoundNumber } from '../src/engine/types';
+import { maybeRefreshAttractSeed } from '../src/ui/booth';
+import { loadLeaderboard, saveLeaderboard, seedDefaultBoard, type StorageLike } from '../src/ui/leaderboard';
 
 const ROUNDS: readonly RoundNumber[] = [1, 2, 3, 4];
 
@@ -79,5 +82,56 @@ describe('hourly seed PRNG and deterministic arena', () => {
       pillars: [{ x: 600, y: 0, w: 60, h: WORLD_HEIGHT }],
     };
     expect(isArenaReachable(sealed)).toBe(false);
+  });
+
+  describe('hourly kiosk rollover across UTC boundary', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps an active run and unsaved card pinned to 09 while demo and retry roll to 10', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-25T09:59:30Z'));
+
+      const storeMap = new Map<string, string>();
+      const storage: StorageLike = {
+        getItem: (k) => storeMap.get(k) ?? null,
+        setItem: (k, v) => {
+          storeMap.set(k, v);
+        },
+      };
+
+      const sim = new MirrorBreachSimulation(getHourlySeedKey());
+      sim.startAttractMode(getHourlySeedKey());
+      expect(sim.getSnapshot().seedKey).toBe('2026-12-25-09');
+
+      // Cross 10:00Z while running attract demo -> refreshes to 2026-12-25-10
+      vi.setSystemTime(new Date('2026-12-25T10:00:05Z'));
+      const refreshedDemo = maybeRefreshAttractSeed(sim, sim.getSnapshot(), getHourlySeedKey());
+      expect(refreshedDemo.seedKey).toBe('2026-12-25-10');
+      expect(refreshedDemo.arena).toEqual(new MirrorBreachSimulation('2026-12-25-10').getSnapshot().arena);
+
+      // Human run started at 09:59Z stays pinned across 10:00Z
+      vi.setSystemTime(new Date('2026-12-25T09:59:45Z'));
+      sim.startRun(getHourlySeedKey());
+      vi.setSystemTime(new Date('2026-12-25T10:01:00Z'));
+      const pinnedRun = maybeRefreshAttractSeed(sim, sim.getSnapshot(), getHourlySeedKey());
+      expect(pinnedRun.seedKey).toBe('2026-12-25-09');
+
+      // Unsaved card from 09 saves to mirror-breach:lb:2026-12-25-09
+      const oldBoard = seedDefaultBoard(pinnedRun.seedKey);
+      oldBoard[0] = { ...oldBoard[0]!, initials: 'OLD', score: 19999 };
+      saveLeaderboard(pinnedRun.seedKey, oldBoard, storage);
+      expect(storeMap.has('mirror-breach:lb:2026-12-25-09')).toBe(true);
+      expect(storeMap.has('mirror-breach:lb:2026-12-25-10')).toBe(false);
+      expect(loadLeaderboard('2026-12-25-09', storage)[0]?.initials).toBe('OLD');
+
+      // Retry and idle demo entry after 10:00Z pick up 2026-12-25-10
+      sim.startRun(getHourlySeedKey());
+      expect(sim.getSnapshot().seedKey).toBe('2026-12-25-10');
+      expect(sim.getSnapshot().arena).toEqual(new MirrorBreachSimulation('2026-12-25-10').getSnapshot().arena);
+      sim.startAttractMode(getHourlySeedKey());
+      expect(sim.getSnapshot().seedKey).toBe('2026-12-25-10');
+    });
   });
 });

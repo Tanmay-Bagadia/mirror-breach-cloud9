@@ -1,16 +1,21 @@
 import { SoundEngine } from './audio/synth';
+import { getHourlySeedKey } from './engine/rng';
 import { computeAttractInput, MirrorBreachSimulation } from './engine/simulation';
 import {
   ATTRACT_IDLE_S,
-  FIXED_DT,
   MAX_FRAME_DT,
   type EngineSnapshot,
   type InputState,
 } from './engine/types';
 import { watchDevicePixelRatio } from './render/bootstrap';
 import { CanvasRenderer } from './render/renderer';
+import { InactivityTracker, maybeRefreshAttractSeed } from './ui/booth';
 import { HudOverlay } from './ui/hud';
-import { loadLeaderboard, type LeaderboardEntry } from './ui/leaderboard';
+import {
+  loadLeaderboard,
+  parseSharedResult,
+  type LeaderboardEntry,
+} from './ui/leaderboard';
 import { ProofCardOverlay } from './ui/proofCard';
 
 const canvas = document.getElementById('game');
@@ -24,8 +29,10 @@ if (!hudRoot || !stageRoot) {
   throw new Error('Missing HUD or stage root elements');
 }
 
-const sim = new MirrorBreachSimulation();
-sim.startAttractMode();
+const initialSharedResult = parseSharedResult(window.location.search);
+const initialSeedKey = getHourlySeedKey();
+const sim = new MirrorBreachSimulation(initialSeedKey);
+sim.startAttractMode(initialSeedKey);
 
 const sound = new SoundEngine();
 let currentSeedKey = sim.getSnapshot().seedKey;
@@ -48,8 +55,7 @@ function syncLeaderboard(seedKey: string): void {
 }
 
 const heldKeys = new Set<string>();
-let idleElapsedS = 0;
-let accumulator = 0;
+const idle = new InactivityTracker(ATTRACT_IDLE_S * 1000, performance.now());
 let lastTimestamp = performance.now();
 
 const proofCard = new ProofCardOverlay(stageRoot, {
@@ -102,34 +108,46 @@ function readPlayerInput(): InputState {
 
 function instantRestart(): void {
   proofCard.hide();
-  sim.startRun();
+  const seedKey = getHourlySeedKey();
+  sim.startRun(seedKey);
   renderer.resetEffects();
   sound.resetRunState();
   const snap = sim.getSnapshot();
   syncLeaderboard(snap.seedKey);
   lastPhase = snap.phase;
   heldKeys.clear();
-  accumulator = 0;
-  idleElapsedS = 0;
+  idle.reset(performance.now());
   hud.update(snap, currentBoard, sound.isMuted());
 }
 
 window.addEventListener('keydown', (event: KeyboardEvent) => {
   sound.unlock();
+  idle.touch(performance.now());
 
   if (proofCard.isTypingInitials()) {
-    idleElapsedS = 0;
     return;
   }
 
   if (MOVEMENT_CODES.has(event.code) || event.code === 'Space') {
     event.preventDefault();
   }
-  idleElapsedS = 0;
 
   if (event.code === 'KeyM' && !event.repeat) {
     sound.toggleMute();
     hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+    return;
+  }
+
+  if (proofCard.isSharedResult()) {
+    if (
+      !event.repeat &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (event.code === 'KeyR' || event.code === 'Enter' || event.code === 'Space')
+    ) {
+      instantRestart();
+    }
     return;
   }
 
@@ -139,7 +157,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   const snap = sim.getSnapshot();
-  if (snap.phase === 'attract') {
+  if (snap.isAttract) {
     if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
       instantRestart();
       if (MOVEMENT_CODES.has(event.code)) {
@@ -162,69 +180,89 @@ window.addEventListener('blur', () => {
   heldKeys.clear();
 });
 
+stageRoot.addEventListener('input', () => {
+  idle.touch(performance.now());
+});
+
+stageRoot.addEventListener('pointerdown', () => {
+  idle.touch(performance.now());
+});
+
+hudRoot.addEventListener('pointerdown', () => {
+  idle.touch(performance.now());
+});
+
 canvas.addEventListener('pointerdown', () => {
   sound.unlock();
-  idleElapsedS = 0;
-  const phase = sim.getSnapshot().phase;
-  if (phase === 'attract') {
+  idle.touch(performance.now());
+  if (!proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
     instantRestart();
   }
 });
 
 function tick(nowMs: number): void {
+  const wallNowMs = performance.now();
   const rawDtS = (nowMs - lastTimestamp) / 1000;
   lastTimestamp = nowMs;
   const frameDtS = Math.max(0, Math.min(MAX_FRAME_DT, Number.isFinite(rawDtS) ? rawDtS : 0));
 
-  const currentSnap = sim.getSnapshot();
-  const hasInput = heldKeys.size > 0;
-  if (
-    hasInput ||
-    proofCard.isTypingInitials() ||
-    currentSnap.phase === 'hitstop' ||
-    currentSnap.phase === 'rewinding' ||
-    currentSnap.phase === 'detonating'
-  ) {
-    idleElapsedS = 0;
-  } else if (currentSnap.phase !== 'attract') {
-    idleElapsedS += frameDtS;
-    if (idleElapsedS >= ATTRACT_IDLE_S) {
+  let currentSnap = sim.getSnapshot();
+  const prevSeedKey = currentSnap.seedKey;
+  currentSnap = maybeRefreshAttractSeed(sim, currentSnap, getHourlySeedKey());
+  if (currentSnap.seedKey !== prevSeedKey) {
+    renderer.resetEffects();
+    sound.resetRunState();
+    syncLeaderboard(currentSnap.seedKey);
+  }
+
+  if (!currentSnap.isAttract) {
+    const isExempt =
+      heldKeys.size > 0 ||
+      proofCard.isSharedResult() ||
+      currentSnap.phase === 'hitstop' ||
+      currentSnap.phase === 'rewinding' ||
+      currentSnap.phase === 'detonating';
+    if (idle.isExpired(wallNowMs, isExempt)) {
+      const seedKey = getHourlySeedKey();
       proofCard.hide();
-      sim.startAttractMode();
+      sim.startAttractMode(seedKey);
       renderer.resetEffects();
-      syncLeaderboard(sim.getSnapshot().seedKey);
-      lastPhase = 'attract';
-      idleElapsedS = 0;
+      sound.resetRunState();
+      currentSnap = sim.getSnapshot();
+      syncLeaderboard(currentSnap.seedKey);
+      lastPhase = currentSnap.phase;
+      idle.reset(wallNowMs);
     }
   }
 
-  const input =
-    sim.getSnapshot().phase === 'attract'
-      ? computeAttractInput(sim.getSnapshot())
-      : readPlayerInput();
+  const input = currentSnap.isAttract ? computeAttractInput(currentSnap) : readPlayerInput();
 
   const nextSnap = sim.stepFrame(frameDtS, input);
   syncLeaderboard(nextSnap.seedKey);
 
-  if (nextSnap.phase !== 'attract') {
+  if (!nextSnap.isAttract) {
     sound.consumeEvents(nextSnap.events);
   }
 
-  const isEndPhase = nextSnap.phase === 'summary' || nextSnap.phase === 'caught';
-  if (isEndPhase && lastPhase !== nextSnap.phase) {
-    proofCard.show(nextSnap, currentBoard);
-  } else if (!isEndPhase && proofCard.isVisible()) {
-    proofCard.hide();
+  if (!proofCard.isSharedResult()) {
+    const isEndPhase = nextSnap.phase === 'summary' || nextSnap.phase === 'caught';
+    if (isEndPhase && lastPhase !== nextSnap.phase) {
+      proofCard.show(nextSnap, currentBoard);
+      idle.reset(wallNowMs);
+    } else if (!isEndPhase && proofCard.isVisible()) {
+      proofCard.hide();
+    }
   }
   lastPhase = nextSnap.phase;
 
-  accumulator = (accumulator + frameDtS) % FIXED_DT;
-  const alpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
-  renderer.render(nextSnap, alpha, frameDtS);
+  renderer.render(nextSnap, nextSnap.renderAlpha, frameDtS);
   hud.update(nextSnap, currentBoard, sound.isMuted());
 
   requestAnimationFrame(tick);
 }
 
 hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+if (initialSharedResult) {
+  proofCard.showSharedResult(initialSharedResult);
+}
 requestAnimationFrame(tick);
