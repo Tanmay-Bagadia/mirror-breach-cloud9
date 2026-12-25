@@ -20,7 +20,9 @@ import {
   DampedSpring,
   FloatingPopupPool,
   formatRoundTimer,
+  GHOST_PILL_FONT_PX,
   interpolatePos,
+  layoutGhostLabelPills,
   MotionRibbon,
   ParticlePool,
   sampleRewindPath,
@@ -189,11 +191,12 @@ export class CanvasRenderer {
       }
     }
 
-    // 6. Central Turret & Past-Self Ghost Drones
+    // 6. Central Turret & Past-Self Ghost Drones (+ non-overlapping clamped label pills)
     this.drawTurret(ctx, bloomCtx, snapshot.turret);
     for (const ghost of snapshot.ghosts) {
       this.drawGhost(ctx, bloomCtx, ghost);
     }
+    this.drawGhostLabels(ctx, snapshot.ghosts, playerPos);
 
     // 7. Player Ribbon & Glowing Diamond (or tape-rewind overlay)
     if (snapshot.phase === 'hitstop' || snapshot.phase === 'rewinding') {
@@ -564,6 +567,12 @@ export class CanvasRenderer {
       ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
       ctx.fill();
 
+      ctx.fillStyle = hexToRgba(PALETTE.gold, 0.96);
+      ctx.font = `800 13px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('CORE', 0, 36);
+
       this.drawGlowOrb(bloomCtx, this.atlas.goldOrb, x, y, 74 + pulse * 14, 0.88);
     } else {
       // High-risk optional +x1 Gold Multiplier Shard
@@ -709,24 +718,30 @@ export class CanvasRenderer {
     } else {
       this.drawGlowOrb(bloomCtx, this.atlas.crimsonOrb, x, y, 42, 0.72);
     }
+  }
 
-    const label = `GHOST 0${ghost.roundOrigin}`;
+  private drawGhostLabels(
+    ctx: CanvasRenderingContext2D,
+    ghosts: readonly ActiveGhost[],
+    playerPos: Vec2,
+  ): void {
+    if (ghosts.length === 0) return;
     ctx.save();
-    ctx.font = `700 11px ${MONO_FONT}`;
+    ctx.font = `700 ${GHOST_PILL_FONT_PX}px ${MONO_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const textW = ctx.measureText(label).width;
-    const pillW = textW + 12;
-    const pillH = 18;
-    const pillX = x - pillW / 2;
-    const pillY = y + 20;
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.82);
-    ctx.fillRect(pillX, pillY, pillW, pillH);
-    ctx.strokeStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.45 : 0.72);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pillX, pillY, pillW, pillH);
-    ctx.fillStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.75 : 0.98);
-    ctx.fillText(label, x, pillY + pillH / 2 + 0.5);
+    const layouts = layoutGhostLabelPills(ghosts, playerPos, (text) => ctx.measureText(text).width);
+    for (let i = 0; i < layouts.length; i++) {
+      const pill = layouts[i]!;
+      const ghost = ghosts[i]!;
+      ctx.fillStyle = hexToRgba(PALETTE.floor, 0.9);
+      ctx.fillRect(pill.x, pill.y, pill.w, pill.h);
+      ctx.strokeStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.55 : 0.88);
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(pill.x, pill.y, pill.w, pill.h);
+      ctx.fillStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.82 : 1);
+      ctx.fillText(pill.text, pill.x + pill.w / 2, pill.y + pill.h / 2 + 0.5);
+    }
     ctx.restore();
   }
 
@@ -1006,8 +1021,12 @@ export class CanvasRenderer {
     if (showBanner && snapshot.bannerText) {
       this.drawTacticalBanner(ctx, snapshot.bannerText, 126, snapshot.phase === 'detonating' ? PALETTE.gold : PALETTE.cyan);
     } else if (snapshot.phase === 'rewinding') {
-      const nextRound = Math.min(TOTAL_ROUNDS, snapshot.round + 1);
-      this.drawTacticalBanner(ctx, `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`, 126, PALETTE.cyan);
+      if (snapshot.round >= TOTAL_ROUNDS) {
+        this.drawTacticalBanner(ctx, 'REWINDING — PREPARING FINAL TALLY', 126, PALETTE.gold);
+      } else {
+        const nextRound = snapshot.round + 1;
+        this.drawTacticalBanner(ctx, `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`, 126, PALETTE.cyan);
+      }
     }
 
     if (snapshot.isAttract) {

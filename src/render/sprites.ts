@@ -111,7 +111,7 @@ function drawCircuitTraces(ctx: CanvasRenderingContext2D, seedKey: string): void
 
 function drawArenaFrame(ctx: CanvasRenderingContext2D, bloomCtx: CanvasRenderingContext2D): void {
   const pad = 18;
-  const top = 84;
+  const top = pad;
   const right = WORLD_WIDTH - pad;
   const bottom = WORLD_HEIGHT - pad;
   const cut = 18;

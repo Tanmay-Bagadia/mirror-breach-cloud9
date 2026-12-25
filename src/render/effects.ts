@@ -1,7 +1,153 @@
-import type { GhostTuple, Vec2 } from '../engine/types';
+import { WORLD_HEIGHT, WORLD_WIDTH, type GhostTuple, type Rect, type Vec2 } from '../engine/types';
 import { hexToRgba, PALETTE } from './palette';
 
 export const RIBBON_CAPACITY = 20;
+export const GHOST_PILL_FONT_PX = 16;
+export const GHOST_PILL_HEIGHT_PX = 24;
+export const GHOST_PILL_PAD_X = 12;
+export const GHOST_PILL_MARGIN_PX = 4;
+export const GHOST_PILL_CROWD_DIST_PX = 120;
+
+export interface GhostPillInput {
+  readonly id: string;
+  readonly roundOrigin: number;
+  readonly pos: Vec2;
+}
+
+export interface GhostPillLayout {
+  readonly id: string;
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly compact: boolean;
+}
+
+function rectsOverlap(a: Rect, b: Rect, gap = 2): boolean {
+  return (
+    a.x < b.x + b.w + gap &&
+    a.x + a.w + gap > b.x &&
+    a.y < b.y + b.h + gap &&
+    a.y + a.h + gap > b.y
+  );
+}
+
+function clampPillRect(x: number, y: number, w: number, h: number, worldW: number, worldH: number): Rect {
+  const maxX = Math.max(GHOST_PILL_MARGIN_PX, worldW - GHOST_PILL_MARGIN_PX - w);
+  const maxY = Math.max(GHOST_PILL_MARGIN_PX, worldH - GHOST_PILL_MARGIN_PX - h);
+  return {
+    x: Math.max(GHOST_PILL_MARGIN_PX, Math.min(maxX, x)),
+    y: Math.max(GHOST_PILL_MARGIN_PX, Math.min(maxY, y)),
+    w,
+    h,
+  };
+}
+
+/** Places ghost label pills inside bounds, flipped near bottom, and disjoint from each other/player. */
+export function layoutGhostLabelPills(
+  ghosts: readonly GhostPillInput[],
+  playerPos: Vec2,
+  measureTextWidth: (text: string) => number,
+  worldW = WORLD_WIDTH,
+  worldH = WORLD_HEIGHT,
+): GhostPillLayout[] {
+  const placed: Rect[] = [];
+  const layouts: GhostPillLayout[] = [];
+  const playerBox: Rect = {
+    x: playerPos.x - 22,
+    y: playerPos.y - 22,
+    w: 44,
+    h: 44,
+  };
+
+  for (let i = 0; i < ghosts.length; i++) {
+    const ghost = ghosts[i]!;
+    const { x, y } = ghost.pos;
+
+    let crowded = Math.hypot(x - playerPos.x, y - playerPos.y) < GHOST_PILL_CROWD_DIST_PX;
+    if (!crowded) {
+      for (let j = 0; j < ghosts.length; j++) {
+        if (i === j) continue;
+        const other = ghosts[j]!;
+        if (Math.hypot(x - other.pos.x, y - other.pos.y) < GHOST_PILL_CROWD_DIST_PX) {
+          crowded = true;
+          break;
+        }
+      }
+    }
+
+    const text = crowded ? `G0${ghost.roundOrigin}` : `GHOST 0${ghost.roundOrigin}`;
+    const w = Math.min(worldW - GHOST_PILL_MARGIN_PX * 2, Math.ceil(measureTextWidth(text)) + GHOST_PILL_PAD_X);
+    const h = GHOST_PILL_HEIGHT_PX;
+    const stepY = h + 4;
+    const anchorOffset = 22;
+
+    const belowY = y + anchorOffset;
+    const aboveY = y - anchorOffset - h;
+    const flipFirst = belowY + h > worldH - GHOST_PILL_MARGIN_PX;
+
+    const candidates: Rect[] = [];
+    const pushCand = (cx: number, cy: number): void => {
+      candidates.push(clampPillRect(cx, cy, w, h, worldW, worldH));
+    };
+
+    if (flipFirst) {
+      pushCand(x - w / 2, aboveY);
+      pushCand(x - w / 2, belowY);
+    } else {
+      pushCand(x - w / 2, belowY);
+      pushCand(x - w / 2, aboveY);
+    }
+    pushCand(x + anchorOffset, y - h / 2);
+    pushCand(x - anchorOffset - w, y - h / 2);
+    for (let step = 1; step <= 4; step++) {
+      pushCand(x - w / 2, aboveY - step * stepY);
+      pushCand(x - w / 2, belowY + step * stepY);
+      pushCand(x + anchorOffset + step * 16, y - h / 2 - step * stepY);
+      pushCand(x - anchorOffset - w - step * 16, y - h / 2 + step * stepY);
+    }
+
+    let chosen: Rect | null = null;
+    for (const cand of candidates) {
+      if (!rectsOverlap(cand, playerBox) && placed.every((p) => !rectsOverlap(cand, p))) {
+        chosen = cand;
+        break;
+      }
+    }
+    if (!chosen) {
+      for (const cand of candidates) {
+        if (placed.every((p) => !rectsOverlap(cand, p))) {
+          chosen = cand;
+          break;
+        }
+      }
+    }
+    if (!chosen) {
+      // Guaranteed disjoint fallback scan inside the canvas.
+      for (let sy = GHOST_PILL_MARGIN_PX; sy <= worldH - GHOST_PILL_MARGIN_PX - h; sy += stepY) {
+        const probe = clampPillRect(x - w / 2, sy, w, h, worldW, worldH);
+        if (placed.every((p) => !rectsOverlap(probe, p))) {
+          chosen = probe;
+          break;
+        }
+      }
+    }
+    const finalRect = chosen ?? candidates[0]!;
+    placed.push(finalRect);
+    layouts.push({
+      id: ghost.id,
+      text,
+      x: finalRect.x,
+      y: finalRect.y,
+      w: finalRect.w,
+      h: finalRect.h,
+      compact: crowded,
+    });
+  }
+
+  return layouts;
+}
 
 export function interpolatePos(prev: Vec2, next: Vec2, alpha: number): Vec2 {
   const t = Math.max(0, Math.min(1, alpha));

@@ -4,7 +4,9 @@ import {
   DampedSpring,
   FloatingPopupPool,
   formatRoundTimer,
+  GHOST_PILL_FONT_PX,
   interpolatePos,
+  layoutGhostLabelPills,
   MotionRibbon,
   ParticlePool,
   RIBBON_CAPACITY,
@@ -94,5 +96,48 @@ describe('render palette and pure-math helpers', () => {
     expect(formatRoundTimer(15)).toBe('00:15.0');
     expect(formatRoundTimer(9.42)).toBe('00:09.4');
     expect(formatRoundTimer(-1)).toBe('00:00.0');
+  });
+
+  it('clamps, flips, compacts, and separates ghost name pills on crossing and edge routes', () => {
+    const ghosts = [
+      { id: 'ghost-1', roundOrigin: 1, pos: { x: 600, y: 400 } },
+      { id: 'ghost-2', roundOrigin: 2, pos: { x: 610, y: 404 } },
+      { id: 'ghost-3', roundOrigin: 3, pos: { x: 20, y: 700 } },
+    ];
+    const pills = layoutGhostLabelPills(
+      ghosts,
+      { x: 1100, y: 120 },
+      (text) => text.length * 10,
+      WORLD_WIDTH,
+      WORLD_HEIGHT,
+    );
+
+    expect(GHOST_PILL_FONT_PX).toBeGreaterThanOrEqual(16);
+    expect(pills).toHaveLength(3);
+    // Crossing ghosts switch to compact IDs; uncrowded edge ghost keeps full label and flips above.
+    expect(pills[0]?.compact).toBe(true);
+    expect(pills[0]?.text).toBe('G01');
+    expect(pills[1]?.compact).toBe(true);
+    expect(pills[1]?.text).toBe('G02');
+    expect(pills[2]?.compact).toBe(false);
+    expect(pills[2]?.text).toBe('GHOST 03');
+    expect(pills[2]!.y + pills[2]!.h).toBeLessThanOrEqual(700);
+
+    for (const pill of pills) {
+      expect(pill.x).toBeGreaterThanOrEqual(0);
+      expect(pill.y).toBeGreaterThanOrEqual(0);
+      expect(pill.x + pill.w).toBeLessThanOrEqual(WORLD_WIDTH);
+      expect(pill.y + pill.h).toBeLessThanOrEqual(WORLD_HEIGHT);
+    }
+
+    for (let i = 0; i < pills.length; i++) {
+      for (let j = i + 1; j < pills.length; j++) {
+        const a = pills[i]!;
+        const b = pills[j]!;
+        const overlaps =
+          a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        expect(overlaps, `${a.id} overlaps ${b.id}`).toBe(false);
+      }
+    }
   });
 });
