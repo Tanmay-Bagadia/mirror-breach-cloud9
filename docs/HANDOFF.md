@@ -1,8 +1,8 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Booth viewport and Proof Card fixes (720p HUD, mobile leaderboard and keyboard guidance, copy link, 40s run-card idle timeout).
-- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 13 test files / 144 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits | `HANDOFF.md` 32/40 lines.
+- **Last Completed Milestone:** Pre-freeze booth polish (720p Proof Card fit, split-screen HUD spacing, reset focus, `CORE SECURED`).
+- **Relay Baseline:** `tsc --noEmit` PASS | `vitest` 13 test files / 145 tests PASS | `vite build` PASS (`base: './'`) | `shadowBlur` 0 hits | `HANDOFF.md` 32/40 lines.
 - **Next Entry Point:** Browser smoke check at 1280×720 / 1920×1080 + README/AI showcase curation (#20–#21) + deployment.
 
 ## Completed Milestones (M1–M5 + P0/P1 + Gameplay Upgrade + Visual-Overhaul)
@@ -17,9 +17,9 @@
   - **Game Feel & Rewind (`src/render/effects.ts`, `renderer.ts`, `main.ts`):** Tiered `small`/`medium`/`large` feedback, summed-sine `trauma²` shake & shared-deadline `45ms` `HitStopController` decaying on `unscaledDt`, `easeOutBack` world-space popups (`PHASE GRAZE`, `CLOSE CALL +500`, `SHARD +300`), Chronos Rewind horizontal scanline slice-offsets + `3px` RGB chromatic split.
   - **Swiss Brutalist UI (`src/ui/hud.ts`, `proofCard.ts`, `qr.ts`, `styles.css`, `index.html`):** `#F7F4EE` cards, `#14171D` ink, `2px` solid borders, `#009EE2` CTAs, `#E62626` danger accents, `#FFFFFF`/`#14171D` QR block; bottom controls, `YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT` Attract hook, and demo-only score labels.
 
-## Passing Test Suites (`tests/` — 13 test files / 144 tests)
+## Passing Test Suites (`tests/` — 13 test files / 145 tests)
 - Engine: `seed.test.ts` (8), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (11), `ghost.test.ts` (6), `simulation.test.ts` (42).
-- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (10), `render-invariants.test.ts` (5, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (13), `ui.test.ts` (28), `main-input.test.ts` (10).
+- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (10), `render-invariants.test.ts` (5, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (13), `ui.test.ts` (28), `main-input.test.ts` (11).
 
 ## Locked Invariants & Gates (`npm run relay`)
 - Zero DOM/Canvas/Audio in `src/engine/`; zero `shadowBlur` in `src/render/` (AST guard + relay check).

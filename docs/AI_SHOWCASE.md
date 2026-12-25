@@ -67,3 +67,4 @@
 - A blind black-box browser playtest in Antigravity (7.5/10) found 720p HUD overflow and `CORE` overlap, `TOP 5 BOOTH` clipping at 390px, a mobile launch issue, and Proof Card sharing and idle-timeout gaps.
 - A WebStorm Junie Eco TDD pass added 18 regression tests, bringing the suite to 144 tests across 13 files.
 - A live viewport audit in headless Chrome via CDP caught two more CSS defects. We fixed a cascade override at 1280×720 and clipped leaderboard scores at 641px.
+- A second blind Antigravity audit (7.5/10 → 8.5/10) guided the final pre-freeze polish: 720p Proof Card fit, split-screen HUD spacing, reset focus, and `CORE SECURED` copy.

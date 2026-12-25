@@ -969,6 +969,34 @@ body {
   color: var(--mb-ink);
 }
 
+@media (min-width: 781px) and (max-height: 760px) {
+  .proof-card:not(.proof-card--shared) {
+    grid-template-columns: 1fr 280px;
+    padding: 12px 18px;
+    gap: 16px;
+  }
+
+  .proof-main,
+  .proof-side {
+    gap: 8px;
+  }
+
+  .proof-delta,
+  .proof-initials,
+  .proof-story-box,
+  .proof-qr-frame {
+    padding: 6px 10px;
+  }
+
+  .proof-story {
+    font-size: 12px;
+  }
+
+  .proof-qr-canvas {
+    max-width: 184px;
+  }
+}
+
 @media (min-width: 1200px) and (max-width: 1679px) {
   .hud-topbar {
     grid-template-columns: minmax(492px, 1fr) 288px minmax(0, 1fr);
@@ -1042,6 +1070,14 @@ body {
 
   .hud-meta-row {
     gap: 4px 8px;
+  }
+
+  .hud-timer-pod {
+    padding-inline: 10px;
+  }
+
+  .hud-timer-value {
+    font-size: 48px;
   }
 
   .hud-pace {

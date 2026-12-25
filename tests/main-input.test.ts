@@ -332,7 +332,7 @@ it('leaves focused Space and Enter native in active play', async () => {
     harness.frames.shift()?.(0);
     expect(harness.rendered.snapshot?.phase).toBe('playing');
     const resetsBefore = harness.audioCalls.resets;
-    const buttonTarget = { matches: (selector: string) => selector.includes('button') };
+    const buttonTarget = { matches: (selector: string) => selector.includes('button'), blur: vi.fn() };
     expect(sendKey('Space', ' ', buttonTarget)).toBe(false);
     expect(sendKey('Enter', 'Enter', buttonTarget)).toBe(false);
     expect(sendKey('KeyM', 'm', buttonTarget)).toBe(false);
@@ -340,7 +340,9 @@ it('leaves focused Space and Enter native in active play', async () => {
     expect(harness.audioCalls.toggles).toBe(0);
     expect(harness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
 
+    expect(buttonTarget.blur).not.toHaveBeenCalled();
     sendKey('KeyR', 'r', buttonTarget);
+    expect(buttonTarget.blur).toHaveBeenCalledOnce();
     expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
     harness.setNow(10);
     harness.frames.shift()?.(10);
@@ -350,6 +352,31 @@ it('leaves focused Space and Enter native in active play', async () => {
     sendKey('KeyR', 'r');
     sendKey('KeyM', 'm');
     expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
+    expect(harness.audioCalls.toggles).toBe(0);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+it('routes Space to Phase Dash after R resets from a focused audio button', async () => {
+  const harness = await setupHarness();
+  try {
+    await import('../src/main');
+    const keydown = harness.windowListeners.get('keydown')!;
+    let focused = true;
+    const button = {
+      matches: (selector: string) => selector.includes('button'),
+      blur: () => { focused = false; },
+    };
+    const press = (code: string) => keydown({
+      code, target: focused ? button : null, preventDefault: () => {},
+    } as unknown as KeyboardEvent);
+
+    press('KeyR');
+    press('Space');
+    harness.setNow(10);
+    harness.frames.shift()?.(10);
+    expect(harness.rendered.snapshot?.isDashing).toBe(true);
     expect(harness.audioCalls.toggles).toBe(0);
   } finally {
     await harness.cleanup();

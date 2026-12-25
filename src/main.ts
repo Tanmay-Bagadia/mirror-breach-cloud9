@@ -145,7 +145,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   if (proofCard.isTypingInitials()) {
     return;
   }
-  const target = event.target as (EventTarget & { matches?: (selectors: string) => boolean }) | null;
+  const target = event.target as HTMLElement | null;
   if (
     event.code === 'KeyR' &&
     !event.repeat &&
@@ -155,6 +155,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
     !event.shiftKey &&
     target?.matches?.('button')
   ) {
+    target.blur();
     instantRestart();
     return;
   }

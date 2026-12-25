@@ -416,7 +416,7 @@ export class CanvasRenderer {
           break;
         case 'core_pickup':
           this.particles.spawnBurst(ev.pos.x, ev.pos.y, 22, PALETTE.gold, 290, 0.52);
-          this.popups.spawn(ev.pos.x, ev.pos.y - 32, 'CORE LOCKED', PALETTE.gold, 0.85, PALETTE.ink);
+          this.popups.spawn(ev.pos.x, ev.pos.y - 32, 'CORE SECURED', PALETTE.gold, 0.85, PALETTE.ink);
           this.hitstopFlashColor = PALETTE.goldLight;
           this.hitstopFlashAlpha = isAttract ? 0 : 0.14;
           this.triggerFeedback('medium', isAttract, true);
