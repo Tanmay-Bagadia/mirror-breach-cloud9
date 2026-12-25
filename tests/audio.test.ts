@@ -456,4 +456,100 @@ describe('SoundEngine safety & event synthesis', () => {
     ]);
     expect(fake.oscillators.length).toBeGreaterThan(countBefore + 6);
   });
+
+  it('gates 4-round escalating step-sequencer pulse strictly to active unmuted human play', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({ createContext: () => fake.ctx, random: () => 0.5 });
+    engine.unlock();
+
+    // Inactive (Attract Mode / Proof Card) must emit zero pulse oscillators or noise.
+    engine.updateLoopState({ round: 1, active: false, lockOnProgress: 0 });
+    fake.advanceTime(0.5);
+    engine.updateLoopState({ round: 4, active: false, lockOnProgress: 0 });
+    expect(fake.oscillators.length).toBe(0);
+    expect(fake.noiseSources.length).toBe(0);
+
+    // Muted active play emits zero pulse oscillators or noise.
+    engine.setMuted(true);
+    engine.updateLoopState({ round: 1, active: true, lockOnProgress: 0 });
+    fake.advanceTime(0.3);
+    engine.updateLoopState({ round: 1, active: true, lockOnProgress: 0 });
+    expect(fake.oscillators.length).toBe(0);
+    engine.setMuted(false);
+
+    // R1: minimal sub-pulse only (low sine <= 80Hz).
+    engine.updateLoopState({ round: 1, active: true, lockOnProgress: 0 });
+    const r1Osc = fake.oscillators.length;
+    expect(r1Osc).toBeGreaterThanOrEqual(1);
+    expect(fake.oscillators[0]?.freqCalls[0]?.value ?? 999).toBeLessThanOrEqual(80);
+    expect(fake.noiseSources.length).toBe(0);
+
+    // R2: adds bassline layer.
+    engine.resetRunState();
+    fake.advanceTime(0.5);
+    const r2Start = fake.oscillators.length;
+    engine.updateLoopState({ round: 2, active: true, lockOnProgress: 0 });
+    const r2Added = fake.oscillators.length - r2Start;
+    expect(r2Added).toBeGreaterThan(r1Osc);
+
+    // R3: adds tense arp layer.
+    engine.resetRunState();
+    fake.advanceTime(0.5);
+    const r3Start = fake.oscillators.length;
+    engine.updateLoopState({ round: 3, active: true, lockOnProgress: 0 });
+    const r3Added = fake.oscillators.length - r3Start;
+    expect(r3Added).toBeGreaterThan(r2Added);
+
+    // R4: double-time percussion adds noise hits at 0.125s step cadence.
+    engine.resetRunState();
+    fake.advanceTime(0.5);
+    const r4NoiseStart = fake.noiseSources.length;
+    engine.updateLoopState({ round: 4, active: true, lockOnProgress: 0 });
+    fake.advanceTime(0.13);
+    engine.updateLoopState({ round: 4, active: true, lockOnProgress: 0 });
+    expect(fake.noiseSources.length - r4NoiseStart).toBeGreaterThanOrEqual(2);
+
+    // Transitioning to inactive (proof card) stops all active sequencer nodes.
+    const activeOscs = fake.oscillators.slice();
+    const stopAt = fake.ctx.currentTime;
+    engine.updateLoopState({ round: 4, active: false, lockOnProgress: 0 });
+    expect(activeOscs.every((osc) => osc.stoppedAt !== null && osc.stoppedAt <= stopAt + 1e-6)).toBe(true);
+  });
+
+  it('plays dash whoosh, lock-on rising pitch-bend, close call relief chime, and cancels all nodes on resetRunState', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({ createContext: () => fake.ctx, random: () => 0.5 });
+    engine.unlock();
+
+    // Dash whoosh & CLOSE CALL relief chime & PHASE GRAZE.
+    const oscBefore = fake.oscillators.length;
+    const noiseBefore = fake.noiseSources.length;
+    engine.consumeEvents([
+      { type: 'dash_start', pos: { x: 100, y: 100 }, dir: { x: 1, y: 0 } },
+      { type: 'phase_graze', sourceId: 'ghost-1', pos: { x: 140, y: 100 }, points: 350, combo: 1 },
+      { type: 'close_call', pos: { x: 160, y: 100 }, points: 500, combo: 1 },
+    ]);
+    expect(fake.oscillators.length).toBeGreaterThan(oscBefore + 3);
+    expect(fake.noiseSources.length).toBeGreaterThan(noiseBefore);
+
+    // Lock-on continuous pitch-bend rises with lockOnProgress and cleans up on resetRunState().
+    const lockOscStart = fake.oscillators.length;
+    engine.updateLoopState({ round: 1, active: true, lockOnProgress: 0.2 });
+    expect(fake.oscillators.length).toBeGreaterThan(lockOscStart);
+    const lockOsc = fake.oscillators[lockOscStart]!;
+    const fLow = lockOsc.freqCalls[lockOsc.freqCalls.length - 1]?.value ?? 0;
+
+    fake.advanceTime(0.05);
+    engine.updateLoopState({ round: 1, active: true, lockOnProgress: 0.85 });
+    const fHigh = lockOsc.freqCalls[lockOsc.freqCalls.length - 1]?.value ?? 0;
+    expect(fHigh).toBeGreaterThan(fLow);
+
+    fake.advanceTime(0.05);
+    const resetTime = fake.ctx.currentTime;
+    engine.resetRunState();
+    expect(lockOsc.stoppedAt).toBeCloseTo(resetTime, 6);
+    expect(lockOsc.disconnectCalls).toBe(1);
+    fake.finishScheduledSources();
+    expect(lockOsc.disconnectCalls).toBe(1);
+  });
 });

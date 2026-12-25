@@ -110,6 +110,7 @@ export function movePlayerWithPillars(
   dtS: number,
   pillars: readonly Rect[],
   currentAngleDeg = 0,
+  speedMult = 1,
 ): { pos: Vec2; angleDeg: number } {
   const rawX = Number.isFinite(input.moveX) ? input.moveX : 0;
   const rawY = Number.isFinite(input.moveY) ? input.moveY : 0;
@@ -117,10 +118,11 @@ export function movePlayerWithPillars(
   const scale = mag > 1 ? 1 / mag : 1;
   const vx = rawX * scale;
   const vy = rawY * scale;
+  const speed = PLAYER_SPEED_PX_S * (Number.isFinite(speedMult) ? Math.max(0, speedMult) : 1);
 
   let nextPos: Vec2 = {
-    x: pos.x + vx * PLAYER_SPEED_PX_S * dtS,
-    y: pos.y + vy * PLAYER_SPEED_PX_S * dtS,
+    x: pos.x + vx * speed * dtS,
+    y: pos.y + vy * speed * dtS,
   };
 
   for (const pillar of pillars) {

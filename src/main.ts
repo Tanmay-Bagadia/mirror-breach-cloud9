@@ -8,6 +8,7 @@ import {
   type InputState,
 } from './engine/types';
 import { watchDevicePixelRatio } from './render/bootstrap';
+import { HitStopController } from './render/effects';
 import { CanvasRenderer } from './render/renderer';
 import { InactivityTracker, maybeRefreshAttractSeed } from './ui/booth';
 import { HudOverlay } from './ui/hud';
@@ -39,7 +40,13 @@ let currentSeedKey = sim.getSnapshot().seedKey;
 let currentBoard: LeaderboardEntry[] = loadLeaderboard(currentSeedKey);
 let lastPhase: EngineSnapshot['phase'] = sim.getSnapshot().phase;
 
-const renderer = new CanvasRenderer(canvas, { showCanvasHud: false });
+const hitStop = new HitStopController();
+const renderer = new CanvasRenderer(canvas, {
+  showCanvasHud: false,
+  onHitStop: (durationS) => {
+    hitStop.trigger(durationS, performance.now(), 0);
+  },
+});
 
 const handleResize = (): void => {
   const width = stageRoot.clientWidth || window.innerWidth;
@@ -55,8 +62,9 @@ function syncLeaderboard(seedKey: string): void {
 }
 
 const heldKeys = new Set<string>();
+let dashQueued = false;
 const idle = new InactivityTracker(ATTRACT_IDLE_S * 1000, performance.now());
-let lastTimestamp = performance.now();
+let lastWallMs = performance.now();
 
 const proofCard = new ProofCardOverlay(stageRoot, {
   onRetry: () => {
@@ -95,6 +103,7 @@ const MOVEMENT_CODES = new Set([
   'ArrowLeft',
   'ArrowRight',
 ]);
+const DASH_CODES = new Set(['Space', 'ShiftLeft', 'ShiftRight']);
 
 function readPlayerInput(): InputState {
   let moveX = 0;
@@ -103,19 +112,21 @@ function readPlayerInput(): InputState {
   if (heldKeys.has('KeyD') || heldKeys.has('ArrowRight')) moveX += 1;
   if (heldKeys.has('KeyW') || heldKeys.has('ArrowUp')) moveY -= 1;
   if (heldKeys.has('KeyS') || heldKeys.has('ArrowDown')) moveY += 1;
-  return { moveX, moveY };
+  return { moveX, moveY, dash: dashQueued };
 }
 
 function instantRestart(): void {
   proofCard.hide();
   const seedKey = getHourlySeedKey();
   sim.startRun(seedKey);
+  hitStop.reset(1);
   renderer.resetEffects();
   sound.resetRunState();
   const snap = sim.getSnapshot();
   syncLeaderboard(snap.seedKey);
   lastPhase = snap.phase;
   heldKeys.clear();
+  dashQueued = false;
   idle.reset(performance.now());
   hud.update(snap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
 }
@@ -170,6 +181,9 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   if (MOVEMENT_CODES.has(event.code)) {
     heldKeys.add(event.code);
   }
+  if (DASH_CODES.has(event.code) && !event.repeat && snap.phase === 'playing') {
+    dashQueued = true;
+  }
 });
 
 window.addEventListener('keyup', (event: KeyboardEvent) => {
@@ -178,6 +192,7 @@ window.addEventListener('keyup', (event: KeyboardEvent) => {
 
 window.addEventListener('blur', () => {
   heldKeys.clear();
+  dashQueued = false;
 });
 
 stageRoot.addEventListener('input', () => {
@@ -200,16 +215,17 @@ canvas.addEventListener('pointerdown', () => {
   }
 });
 
-function tick(nowMs: number): void {
+function tick(_rafNowMs: number): void {
   const wallNowMs = performance.now();
-  const rawDtS = (nowMs - lastTimestamp) / 1000;
-  lastTimestamp = nowMs;
-  const frameDtS = Math.max(0, Math.min(MAX_FRAME_DT, Number.isFinite(rawDtS) ? rawDtS : 0));
+  const rawDtS = (wallNowMs - lastWallMs) / 1000;
+  lastWallMs = wallNowMs;
+  const unscaledDtS = Math.max(0, Math.min(MAX_FRAME_DT, Number.isFinite(rawDtS) ? rawDtS : 0));
 
   let currentSnap = sim.getSnapshot();
   const prevSeedKey = currentSnap.seedKey;
   currentSnap = maybeRefreshAttractSeed(sim, currentSnap, getHourlySeedKey());
   if (currentSnap.seedKey !== prevSeedKey) {
+    hitStop.reset(1);
     renderer.resetEffects();
     sound.resetRunState();
     syncLeaderboard(currentSnap.seedKey);
@@ -226,6 +242,7 @@ function tick(nowMs: number): void {
       const seedKey = getHourlySeedKey();
       proofCard.hide();
       sim.startAttractMode(seedKey);
+      hitStop.reset(1);
       renderer.resetEffects();
       sound.resetRunState();
       currentSnap = sim.getSnapshot();
@@ -235,14 +252,27 @@ function tick(nowMs: number): void {
     }
   }
 
+  const timeScale = hitStop.update(wallNowMs);
+  const simDtS = unscaledDtS * timeScale;
   const input = currentSnap.isAttract ? computeAttractInput(currentSnap) : readPlayerInput();
 
-  const nextSnap = sim.stepFrame(frameDtS, input);
+  const nextSnap = sim.stepFrame(simDtS, input);
   syncLeaderboard(nextSnap.seedKey);
+  if (
+    dashQueued &&
+    (nextSnap.isDashing || nextSnap.dashCooldownRemainingS > 0 || nextSnap.phase !== 'playing')
+  ) {
+    dashQueued = false;
+  }
 
   if (!nextSnap.isAttract) {
     sound.consumeEvents(nextSnap.events);
   }
+  sound.updateLoopState({
+    round: nextSnap.round,
+    active: !nextSnap.isAttract && nextSnap.phase === 'playing',
+    lockOnProgress: nextSnap.lockOnProgress,
+  });
 
   if (!proofCard.isSharedResult()) {
     const isEndPhase = nextSnap.phase === 'summary' || nextSnap.phase === 'caught';
@@ -255,7 +285,7 @@ function tick(nowMs: number): void {
   }
   lastPhase = nextSnap.phase;
 
-  renderer.render(nextSnap, nextSnap.renderAlpha, frameDtS);
+  renderer.render(nextSnap, nextSnap.renderAlpha, unscaledDtS);
   hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
 
   requestAnimationFrame(tick);

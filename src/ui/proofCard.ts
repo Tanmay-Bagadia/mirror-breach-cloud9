@@ -4,6 +4,7 @@ import {
   cleanInitialsInput,
   computeProjectedRank,
   computeRankDeltaText,
+  EMPTY_LEADERBOARD_TEXT,
   formatRunStoryGrid,
   insertLeaderboardEntry,
   parseExactInitials,
@@ -268,7 +269,7 @@ export class ProofCardOverlay {
     } else {
       const shareUrl = buildResultShareUrl(shareBase, this.currentEntry);
       try {
-        drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4, DEFAULT_QR_TARGET_PX);
+        drawQrToCanvas(this.qrCanvas, shareUrl, '#14171D', '#FFFFFF', 4, DEFAULT_QR_TARGET_PX);
         this.qrCanvas.hidden = false;
         this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
       } catch {
@@ -372,6 +373,13 @@ export class ProofCardOverlay {
 
   private renderBoard(board: readonly LeaderboardEntry[], highlightTs: number | null): void {
     this.boardList.innerHTML = '';
+    if (board.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'proof-lb-empty';
+      empty.textContent = EMPTY_LEADERBOARD_TEXT;
+      this.boardList.appendChild(empty);
+      return;
+    }
     for (let i = 0; i < board.length; i++) {
       const entry = board[i]!;
       const li = document.createElement('li');

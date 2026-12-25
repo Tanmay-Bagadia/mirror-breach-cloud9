@@ -8,6 +8,202 @@ export const GHOST_PILL_PAD_X = 12;
 export const GHOST_PILL_MARGIN_PX = 4;
 export const GHOST_PILL_CROWD_DIST_PX = 120;
 
+export type FeedbackTier = 'small' | 'medium' | 'large';
+
+export interface FeedbackTierSpec {
+  readonly trauma: number;
+  readonly hitStopS: number;
+  readonly particles: number;
+}
+
+export const FEEDBACK_TIERS: Readonly<Record<FeedbackTier, FeedbackTierSpec>> = {
+  small: { trauma: 0.16, hitStopS: 0, particles: 4 },
+  medium: { trauma: 0.42, hitStopS: 0.045, particles: 10 },
+  large: { trauma: 0.85, hitStopS: 0.045, particles: 24 },
+};
+
+export function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const u = Math.max(0, Math.min(1, t)) - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+}
+
+export function easeOutCubic(t: number): number {
+  const u = 1 - Math.max(0, Math.min(1, t));
+  return 1 - u * u * u;
+}
+
+export interface TraumaSample {
+  readonly trauma: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly roll: number;
+}
+
+/**
+ * Summed-sine trauma^2 camera shake decayed strictly on real wall-clock time (unscaledDt).
+ * Snaps cleanly to exact rest (0, 0, 0) once trauma reaches 0.
+ */
+export class TraumaCamera {
+  trauma = 0;
+  offsetX = 0;
+  offsetY = 0;
+  roll = 0;
+  private phase = 0;
+
+  constructor(
+    private readonly decay = 1.6,
+    private readonly maxOffsetX = 12,
+    private readonly maxOffsetY = 8,
+    private readonly maxRollRad = 0.014,
+    private readonly strength = 1.0,
+  ) {}
+
+  addTrauma(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  triggerTier(tier: FeedbackTier): void {
+    this.addTrauma(FEEDBACK_TIERS[tier].trauma);
+  }
+
+  step(unscaledDtS: number): TraumaSample {
+    const dt = Math.max(0, Number.isFinite(unscaledDtS) ? unscaledDtS : 0);
+    if (this.trauma <= 0) {
+      this.offsetX = 0;
+      this.offsetY = 0;
+      this.roll = 0;
+      return { trauma: 0, offsetX: 0, offsetY: 0, roll: 0 };
+    }
+
+    this.trauma = Math.max(0, this.trauma - this.decay * dt);
+    if (this.trauma <= 0) {
+      this.offsetX = 0;
+      this.offsetY = 0;
+      this.roll = 0;
+      return { trauma: 0, offsetX: 0, offsetY: 0, roll: 0 };
+    }
+
+    const shake = this.trauma * this.trauma * this.strength;
+    this.phase += dt * 34;
+    this.offsetX =
+      this.maxOffsetX * (0.65 * Math.sin(this.phase * 1.7) + 0.35 * Math.sin(this.phase * 3.1)) * shake;
+    this.offsetY =
+      this.maxOffsetY * (0.65 * Math.sin(this.phase * 2.3) + 0.35 * Math.sin(this.phase * 2.9)) * shake;
+    this.roll = this.maxRollRad * Math.sin(this.phase * 1.3) * shake;
+    return {
+      trauma: this.trauma,
+      offsetX: this.offsetX,
+      offsetY: this.offsetY,
+      roll: this.roll,
+    };
+  }
+
+  reset(): void {
+    this.trauma = 0;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.roll = 0;
+    this.phase = 0;
+  }
+}
+
+/**
+ * Single owner for visual hit-stop time scale. Overlapping hit-stops share one deadline
+ * and restore the exact pre-hit speed when the longest freeze expires.
+ */
+export class HitStopController {
+  private untilMs = 0;
+  private previousScale = 1;
+  private currentScale = 1;
+
+  get timeScale(): number {
+    return this.currentScale;
+  }
+
+  get isActive(): boolean {
+    return this.untilMs > 0;
+  }
+
+  trigger(durationS: number, nowMs: number, slowScale = 0): void {
+    if (!Number.isFinite(durationS) || durationS <= 0 || !Number.isFinite(nowMs)) return;
+    if (this.untilMs === 0) {
+      this.previousScale = this.currentScale;
+    }
+    const deadlineMs = nowMs + durationS * 1000;
+    this.untilMs = Math.max(this.untilMs, deadlineMs);
+    this.currentScale = Math.min(this.currentScale, Math.max(0, slowScale));
+  }
+
+  update(nowMs: number): number {
+    if (this.untilMs > 0 && nowMs >= this.untilMs) {
+      this.currentScale = this.previousScale;
+      this.untilMs = 0;
+    }
+    return this.currentScale;
+  }
+
+  reset(restScale = 1): void {
+    this.untilMs = 0;
+    this.previousScale = restScale;
+    this.currentScale = restScale;
+  }
+}
+
+/** Velocity-aligned squash-and-stretch visual tween that always snaps cleanly back to (1, 1). */
+export class SquashStretchTween {
+  scaleX = 1;
+  scaleY = 1;
+  angleRad = 0;
+  private startX = 1;
+  private startY = 1;
+  private elapsedS = 0;
+  private durationS = 0;
+
+  trigger(stretchX: number, squashY: number, angleRad: number, durationS = 0.2): void {
+    this.startX = stretchX;
+    this.startY = squashY;
+    this.scaleX = stretchX;
+    this.scaleY = squashY;
+    this.angleRad = angleRad;
+    this.elapsedS = 0;
+    this.durationS = Math.max(0.01, durationS);
+  }
+
+  step(unscaledDtS: number): { scaleX: number; scaleY: number; angleRad: number } {
+    if (this.durationS <= 0) {
+      this.scaleX = 1;
+      this.scaleY = 1;
+      return { scaleX: 1, scaleY: 1, angleRad: this.angleRad };
+    }
+    const dt = Math.max(0, Number.isFinite(unscaledDtS) ? unscaledDtS : 0);
+    this.elapsedS += dt;
+    if (this.elapsedS >= this.durationS) {
+      this.durationS = 0;
+      this.elapsedS = 0;
+      this.scaleX = 1;
+      this.scaleY = 1;
+      return { scaleX: 1, scaleY: 1, angleRad: this.angleRad };
+    }
+    const eased = easeOutBack(this.elapsedS / this.durationS);
+    this.scaleX = this.startX + (1 - this.startX) * eased;
+    this.scaleY = this.startY + (1 - this.startY) * eased;
+    return { scaleX: this.scaleX, scaleY: this.scaleY, angleRad: this.angleRad };
+  }
+
+  reset(): void {
+    this.scaleX = 1;
+    this.scaleY = 1;
+    this.startX = 1;
+    this.startY = 1;
+    this.elapsedS = 0;
+    this.durationS = 0;
+    this.angleRad = 0;
+  }
+}
+
 export interface GhostPillInput {
   readonly id: string;
   readonly roundOrigin: number;
@@ -124,7 +320,6 @@ export function layoutGhostLabelPills(
       }
     }
     if (!chosen) {
-      // Guaranteed disjoint fallback scan inside the canvas.
       for (let sy = GHOST_PILL_MARGIN_PX; sy <= worldH - GHOST_PILL_MARGIN_PX - h; sy += stepY) {
         const probe = clampPillRect(x - w / 2, sy, w, h, worldW, worldH);
         if (placed.every((p) => !rectsOverlap(probe, p))) {
@@ -231,8 +426,8 @@ export class MotionRibbon {
 
   draw(
     ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    colorHex: string = PALETTE.cyan,
+    colorHex: string = PALETTE.blue,
+    outlineHex: string = PALETTE.blueOutline,
   ): void {
     if (this.count < 2) return;
     const start = this.count < RIBBON_CAPACITY ? 0 : this.writeIdx;
@@ -240,37 +435,34 @@ export class MotionRibbon {
 
     ctx.save();
     ctx.lineCap = 'round';
-    bloomCtx.save();
-    bloomCtx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
+    // Crisp outer #0A2538 backing stroke for daylight figure-ground separation
     for (let i = 1; i < this.count; i++) {
       const prevSlot = (start + i - 1) % RIBBON_CAPACITY;
       const curSlot = (start + i) % RIBBON_CAPACITY;
-      const x0 = this.xs[prevSlot] ?? 0;
-      const y0 = this.ys[prevSlot] ?? 0;
-      const x1 = this.xs[curSlot] ?? 0;
-      const y1 = this.ys[curSlot] ?? 0;
-      const t = i / denom; // 0 (oldest) -> 1 (newest)
-
-      const width = 1 + t * 7; // 1px -> 8px
-      const alpha = t * 0.9;
-
-      ctx.strokeStyle = hexToRgba(colorHex, alpha);
-      ctx.lineWidth = width;
+      const t = i / denom;
+      ctx.strokeStyle = hexToRgba(outlineHex, t * 0.52);
+      ctx.lineWidth = 2.5 + t * 8.5;
       ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
+      ctx.moveTo(this.xs[prevSlot] ?? 0, this.ys[prevSlot] ?? 0);
+      ctx.lineTo(this.xs[curSlot] ?? 0, this.ys[curSlot] ?? 0);
       ctx.stroke();
-
-      bloomCtx.strokeStyle = hexToRgba(colorHex, alpha * 0.72);
-      bloomCtx.lineWidth = width * 1.65;
-      bloomCtx.beginPath();
-      bloomCtx.moveTo(x0, y0);
-      bloomCtx.lineTo(x1, y1);
-      bloomCtx.stroke();
     }
 
-    bloomCtx.restore();
+    // Inner Cloud9 Electric Blue core stroke
+    for (let i = 1; i < this.count; i++) {
+      const prevSlot = (start + i - 1) % RIBBON_CAPACITY;
+      const curSlot = (start + i) % RIBBON_CAPACITY;
+      const t = i / denom;
+      ctx.strokeStyle = hexToRgba(colorHex, 0.25 + t * 0.7);
+      ctx.lineWidth = 1.2 + t * 5.8;
+      ctx.beginPath();
+      ctx.moveTo(this.xs[prevSlot] ?? 0, this.ys[prevSlot] ?? 0);
+      ctx.lineTo(this.xs[curSlot] ?? 0, this.ys[curSlot] ?? 0);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 }
@@ -303,6 +495,84 @@ export class DampedSpring {
       this.velocity = 0;
     }
     return this.value;
+  }
+}
+
+interface AfterimageGhost {
+  active: boolean;
+  x: number;
+  y: number;
+  angleDeg: number;
+  dashAngleRad: number;
+  life: number;
+  maxLife: number;
+}
+
+export class AfterimagePool {
+  private readonly pool: AfterimageGhost[];
+  private cursor = 0;
+
+  constructor(private readonly capacity = 12) {
+    this.pool = Array.from({ length: capacity }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      angleDeg: 0,
+      dashAngleRad: 0,
+      life: 0,
+      maxLife: 1,
+    }));
+  }
+
+  clear(): void {
+    for (const a of this.pool) a.active = false;
+  }
+
+  spawn(x: number, y: number, angleDeg: number, dashAngleRad: number, lifeS = 0.16): void {
+    const a = this.pool[this.cursor]!;
+    this.cursor = (this.cursor + 1) % this.capacity;
+    a.active = true;
+    a.x = x;
+    a.y = y;
+    a.angleDeg = angleDeg;
+    a.dashAngleRad = dashAngleRad;
+    a.life = lifeS;
+    a.maxLife = lifeS;
+  }
+
+  step(unscaledDtS: number): void {
+    const dt = Math.max(0, Math.min(0.05, unscaledDtS));
+    for (const a of this.pool) {
+      if (!a.active) continue;
+      a.life -= dt;
+      if (a.life <= 0) a.active = false;
+    }
+  }
+
+  draw(ctx: CanvasRenderingContext2D, radius: number): void {
+    for (const a of this.pool) {
+      if (!a.active) continue;
+      const t = Math.max(0, a.life / a.maxLife);
+      ctx.save();
+      ctx.globalAlpha = t * 0.42;
+      ctx.translate(a.x, a.y);
+      ctx.rotate(a.dashAngleRad);
+      ctx.scale(1.28, 0.78);
+      ctx.rotate((a.angleDeg * Math.PI) / 180 - a.dashAngleRad);
+
+      ctx.beginPath();
+      ctx.moveTo(radius + 3, 0);
+      ctx.lineTo(0, -radius * 0.85);
+      ctx.lineTo(-radius + 2, 0);
+      ctx.lineTo(0, radius * 0.85);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.blue;
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.blueOutline;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 
@@ -380,14 +650,14 @@ export class ParticlePool {
       p.vy = Math.sin(angle) * speed;
       p.life = lifeS * (0.65 + this.rand() * 0.45);
       p.maxLife = p.life;
-      p.size = 1.6 + this.rand() * 2.4;
+      p.size = 2.4 + this.rand() * 3.0;
       p.color = color;
     }
   }
 
   step(dtS: number): void {
     const dt = Math.max(0, Math.min(0.05, dtS));
-    const drag = Math.exp(-3.4 * dt);
+    const drag = Math.exp(-3.8 * dt);
     for (const p of this.pool) {
       if (!p.active) continue;
       p.life -= dt;
@@ -402,34 +672,30 @@ export class ParticlePool {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, bloomCtx: CanvasRenderingContext2D): void {
+  draw(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.lineCap = 'round';
-    bloomCtx.save();
-    bloomCtx.lineCap = 'round';
-
+    ctx.lineCap = 'square';
     for (const p of this.pool) {
       if (!p.active) continue;
       const t = Math.max(0, p.life / p.maxLife);
-      const tailX = p.x - p.vx * 0.032;
-      const tailY = p.y - p.vy * 0.032;
+      const tailX = p.x - p.vx * 0.036;
+      const tailY = p.y - p.vy * 0.036;
 
-      ctx.strokeStyle = hexToRgba(p.color, t * 0.95);
-      ctx.lineWidth = p.size;
+      // Crisp dark ink casing for daylight pop
+      ctx.strokeStyle = hexToRgba(PALETTE.ink, t * 0.72);
+      ctx.lineWidth = p.size + 2;
       ctx.beginPath();
       ctx.moveTo(tailX, tailY);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
 
-      bloomCtx.strokeStyle = hexToRgba(p.color, t * 0.65);
-      bloomCtx.lineWidth = p.size * 2;
-      bloomCtx.beginPath();
-      bloomCtx.moveTo(tailX, tailY);
-      bloomCtx.lineTo(p.x, p.y);
-      bloomCtx.stroke();
+      ctx.strokeStyle = hexToRgba(p.color, Math.min(1, t * 1.25));
+      ctx.lineWidth = p.size;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
     }
-
-    bloomCtx.restore();
     ctx.restore();
   }
 }
@@ -437,9 +703,11 @@ export class ParticlePool {
 interface FloatingPopup {
   active: boolean;
   x: number;
+  startY: number;
   y: number;
   text: string;
-  color: string;
+  bgColor: string;
+  textColor: string;
   life: number;
   maxLife: number;
 }
@@ -452,9 +720,11 @@ export class FloatingPopupPool {
     this.pool = Array.from({ length: capacity }, () => ({
       active: false,
       x: 0,
+      startY: 0,
       y: 0,
       text: '',
-      color: PALETTE.gold,
+      bgColor: PALETTE.gold,
+      textColor: PALETTE.ink,
       life: 0,
       maxLife: 1,
     }));
@@ -474,14 +744,23 @@ export class FloatingPopupPool {
     }
   }
 
-  spawn(x: number, y: number, text: string, color: string, lifeS: number = 0.7): void {
+  spawn(
+    x: number,
+    y: number,
+    text: string,
+    bgColor: string,
+    lifeS: number = 0.78,
+    textColor: string = PALETTE.ink,
+  ): void {
     const p = this.pool[this.cursor]!;
     this.cursor = (this.cursor + 1) % this.capacity;
     p.active = true;
-    p.x = x;
-    p.y = y;
+    p.x = Math.max(84, Math.min(WORLD_WIDTH - 84, x));
+    p.startY = Math.max(40, Math.min(WORLD_HEIGHT - 40, y));
+    p.y = p.startY;
     p.text = text;
-    p.color = color;
+    p.bgColor = bgColor;
+    p.textColor = textColor;
     p.life = lifeS;
     p.maxLife = lifeS;
   }
@@ -495,7 +774,8 @@ export class FloatingPopupPool {
         p.active = false;
         continue;
       }
-      p.y -= 34 * dt;
+      const progress = 1 - p.life / p.maxLife;
+      p.y = p.startY - easeOutCubic(progress) * 44;
     }
   }
 
@@ -503,14 +783,37 @@ export class FloatingPopupPool {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     for (const p of this.pool) {
       if (!p.active) continue;
-      const t = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = hexToRgba(PALETTE.floor, t * 0.75);
-      ctx.fillText(p.text, p.x + 1, p.y + 1);
-      ctx.fillStyle = hexToRgba(p.color, Math.min(1, t * 1.4));
-      ctx.fillText(p.text, p.x, p.y);
+      const age = p.maxLife - p.life;
+      const popT = Math.min(1, age / 0.16);
+      const scale = 0.45 + 0.55 * easeOutBack(popT);
+      const remaining = Math.max(0, p.life / p.maxLife);
+      const alpha = remaining < 0.35 ? remaining / 0.35 : 1;
+
+      const textW = ctx.measureText(p.text).width;
+      const w = textW + 18;
+      const h = 26;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(p.x, p.y);
+      ctx.scale(scale, scale);
+
+      // Hard-edge offset brutalist shadow (zero shadowBlur)
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(-w / 2 + 2.5, -h / 2 + 2.5, w, h);
+
+      ctx.fillStyle = p.bgColor;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+
+      ctx.fillStyle = p.textColor;
+      ctx.fillText(p.text, 0, 0.5);
+      ctx.restore();
     }
     ctx.restore();
   }

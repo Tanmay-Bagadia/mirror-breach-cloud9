@@ -14,6 +14,14 @@ export const ATTRACT_IDLE_S = 12.0;
 export const PLAYER_VISUAL_RADIUS = 16;
 export const PLAYER_HURTBOX_SCALE = 0.75; // 12px effective radius
 export const PLAYER_SPEED_PX_S = 320;
+export const DASH_DURATION_S = 0.12;
+export const DASH_COOLDOWN_S = 2.5;
+export const DASH_SPEED_MULT = 2.4;
+export const PHASE_GRAZE_POINTS = 350;
+export const LOCK_ON_DURATION_S = 0.12;
+export const CLOSE_CALL_MIN_PROGRESS = 0.35;
+export const CLOSE_CALL_POINTS = 500;
+export const CLOSE_CALL_COOLDOWN_S = 1.0;
 export const VISUAL_CONE_DEG = 60;
 export const LETHAL_CONE_DEG = 42; // 70% of 60°
 export const CONE_RANGE_PX = 340;
@@ -21,6 +29,8 @@ export const GRAZE_MARGIN_PX = 12;
 export const GRAZE_COOLDOWN_S = 0.45;
 export const BASE_CORE_POINTS = 1000;
 export const SHARD_BONUS_POINTS = 250;
+export const SHARD_PICKUP_POINTS = 300;
+export const MAX_COMBO_MULT = 8;
 export const GHOST_SAMPLE_STRIDE = 4; // 120Hz / 4 = 30Hz
 export const MAX_GHOST_FRAMES = 451; // <= 451 for 15s
 
@@ -50,6 +60,7 @@ export interface Rect {
 export interface InputState {
   moveX: number; // -1..1
   moveY: number; // -1..1
+  dash?: boolean;
 }
 
 /** Compact 30Hz quantized sample: [round(x), round(y), round(angleDeg)] */
@@ -59,13 +70,16 @@ export interface GhostTrack {
   readonly roundOrigin: RoundNumber;
   readonly durationS: number;
   readonly frames: readonly GhostTuple[];
+  readonly dashFrames?: readonly boolean[];
 }
 
 export interface ActiveGhost {
   readonly id: string;
   readonly roundOrigin: RoundNumber;
   readonly pos: Vec2;
+  readonly prevPos: Vec2;
   readonly angleDeg: number;
+  readonly isDashing: boolean;
   readonly warmupRemainingS: number;
   readonly isWarmingUp: boolean;
   readonly grazeCooldownS: number;
@@ -98,15 +112,18 @@ export interface ArenaLayout {
   readonly exit: Vec2;
   readonly pillars: readonly Rect[];
   readonly coreSpawn: Vec2;
-  readonly shardSpawns: readonly [Vec2, Vec2];
+  readonly shardSpawns: readonly [Vec2, Vec2, Vec2];
   readonly turretOrigin: Vec2;
   readonly turretSweepCenterDeg: number;
 }
 
 export type SimulationEvent =
   | { type: 'core_pickup'; pos: Vec2; combo: number }
-  | { type: 'shard_pickup'; pos: Vec2; combo: number }
+  | { type: 'shard_pickup'; pos: Vec2; combo: number; points?: number }
   | { type: 'graze'; sourceId: string; pos: Vec2; combo: number }
+  | { type: 'dash_start'; pos: Vec2; dir: Vec2 }
+  | { type: 'phase_graze'; sourceId: string; pos: Vec2; points: number; combo: number }
+  | { type: 'close_call'; pos: Vec2; points: number; combo: number }
   | { type: 'round_clear'; round: RoundNumber; bankedPoints: number; secondsLeft: number }
   | { type: 'rewind_start'; round: RoundNumber }
   | { type: 'ghost_live'; round: RoundNumber }
@@ -145,6 +162,11 @@ export interface EngineSnapshot {
   readonly rewindProgress: number; // 0..1 during 'rewinding'
   readonly rewindPath: readonly GhostTuple[];
   readonly detonationProgress: number;
+  readonly isDashing: boolean;
+  readonly dashDir: Vec2;
+  readonly dashCooldownRemainingS: number;
+  readonly dashCooldownProgress: number; // 0 (recharging) .. 1 (ready)
+  readonly lockOnProgress: number; // 0..1 capture lock-on grace progress
   readonly bannerText: string | null;
   readonly demoWaypoints?: readonly Vec2[];
   readonly history: readonly RoundHistoryEntry[];

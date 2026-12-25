@@ -1,6 +1,7 @@
 import {
   HITSTOP_S,
   REWIND_DURATION_S,
+  type RoundNumber,
   type SimulationEvent,
 } from '../engine/types';
 
@@ -11,6 +12,13 @@ export const MAX_VOICES_PER_SEC = 12;
 export const REWIND_FREQ_START_HZ = 220;
 export const REWIND_FREQ_END_HZ = 1320;
 export const MASTER_GAIN_LEVEL = 0.45;
+export const LOCK_ON_FREQ_START_HZ = 280;
+export const LOCK_ON_FREQ_END_HZ = 1120;
+
+const BASE_STEP_S = 0.25;
+const DOUBLE_TIME_STEP_S = 0.125;
+const BASS_PATTERN_HZ = [55, 55, 65.41, 73.42] as const;
+const ARP_PATTERN_HZ = [220, 261.63, 329.63, 311.13] as const;
 
 const NOISE_BUFFER_DURATION_S = 1.0;
 
@@ -228,6 +236,11 @@ export class SoundEngine {
   private noiseBuffer: AudioBufferLike | null = null;
   private muted: boolean;
   private detonationTickIndex = 0;
+  private nextStepTimeS: number | null = null;
+  private stepIndex = 0;
+  private lockOnOsc: OscillatorNodeLike | null = null;
+  private lockOnGain: GainNodeLike | null = null;
+  private lockOnTracked: TrackedSource | null = null;
 
   constructor(options: SoundEngineOptions = {}) {
     this.createContext = options.createContext ?? defaultCreateAudioContext;
@@ -300,6 +313,10 @@ export class SoundEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopLockOn(this.ctx?.currentTime ?? 0);
+      this.nextStepTimeS = null;
+    }
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const gainParam = this.masterGain.gain;
@@ -316,11 +333,53 @@ export class SoundEngine {
 
   resetRunState(): void {
     this.detonationTickIndex = 0;
+    this.nextStepTimeS = null;
+    this.stepIndex = 0;
     this.voiceLimiter.reset();
     const now = this.ctx?.currentTime ?? 0;
     for (const source of Array.from(this.activeSources)) {
       source.stop(now);
       source.cleanup();
+    }
+    this.lockOnOsc = null;
+    this.lockOnGain = null;
+    this.lockOnTracked = null;
+  }
+
+  /**
+   * Drives the escalating 4-round step-sequencer pulse and continuous lock-on
+   * rising pitch-bend strictly during active, unmuted human play.
+   */
+  updateLoopState(state: {
+    readonly round: RoundNumber;
+    readonly active: boolean;
+    readonly lockOnProgress: number;
+  }): void {
+    if (!this.ctx || !this.inputNode || this.muted || !state.active) {
+      const now = this.ctx?.currentTime ?? 0;
+      this.stopLockOn(now);
+      if (this.nextStepTimeS !== null) {
+        this.nextStepTimeS = null;
+        this.stepIndex = 0;
+        for (const source of Array.from(this.activeSources)) {
+          source.stop(now);
+          source.cleanup();
+        }
+      }
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    this.updateLockOn(state.lockOnProgress, now);
+
+    const stepDur = state.round === 4 ? DOUBLE_TIME_STEP_S : BASE_STEP_S;
+    if (this.nextStepTimeS === null || now >= this.nextStepTimeS + stepDur * 2) {
+      this.nextStepTimeS = now;
+    }
+    if (now + 1e-6 >= this.nextStepTimeS) {
+      this.playSequencerStep(state.round, this.stepIndex, now, stepDur);
+      this.stepIndex += 1;
+      this.nextStepTimeS = now + stepDur;
     }
   }
 
@@ -343,6 +402,15 @@ export class SoundEngine {
           break;
         case 'graze':
           this.playGrazeChime(now, event.combo);
+          break;
+        case 'dash_start':
+          this.playDashWhoosh(now);
+          break;
+        case 'phase_graze':
+          this.playPhaseGrazeChime(now, event.combo);
+          break;
+        case 'close_call':
+          this.playCloseCallRelief(now);
           break;
         case 'round_clear':
           this.playHitstopLatch(now);
@@ -499,12 +567,132 @@ export class SoundEngine {
     this.spawnTone('sine', fifth, fifth, now + 0.025, 0.008, 0.26, 0.2, this.inputNode);
   }
 
-  /** Ascending harmonic ping on +x1 Multiplier Shard pickup. */
+  /** Ascending harmonic ping on +x1 Multiplier Risk Shard pickup. */
   private playShardPickup(now: number, combo: number): void {
     if (!this.inputNode) return;
     const base = computePentatonicFreq(Math.max(0, combo + 2), this.detuneUnit());
     this.spawnTone('sine', base, base * 1.122, now, 0.006, 0.16, 0.22, this.inputNode);
     this.spawnTone('triangle', base * 2, base * 2.245, now, 0.005, 0.12, 0.1, this.inputNode);
+    this.spawnTone('sine', base * 1.5, base * 2.0, now + 0.025, 0.004, 0.14, 0.11, this.inputNode);
+  }
+
+  /** Crisp bandpass noise sweep + sub drop for Phase Dash. */
+  private playDashWhoosh(now: number): void {
+    if (!this.inputNode) return;
+    this.spawnNoise('bandpass', 320, 2400, 1.5, now, 0.012, 0.125, 0.24);
+    this.spawnTone('sine', 190, 82, now, 0.004, 0.11, 0.2, this.inputNode);
+  }
+
+  /** Shimmering dual-harmonic burst when dashing through a ghost cone. */
+  private playPhaseGrazeChime(now: number, combo: number): void {
+    if (!this.inputNode) return;
+    const base = computePentatonicFreq(Math.max(1, combo + 1), this.detuneUnit());
+    this.spawnTone('triangle', base, base * 1.25, now, 0.004, 0.16, 0.2, this.inputNode);
+    this.spawnTone('sine', base * 1.5, base * 2.0, now + 0.015, 0.004, 0.15, 0.14, this.inputNode);
+    this.spawnNoise('highpass', 3200, 6400, 2.0, now, 0.002, 0.06, 0.08);
+  }
+
+  /** Warm resolving triad relief chime when escaping a lethal lock-on grace window. */
+  private playCloseCallRelief(now: number): void {
+    if (!this.inputNode) return;
+    this.spawnTone('triangle', 523.25, 523.25, now, 0.008, 0.28, 0.18, this.inputNode);
+    this.spawnTone('sine', 659.25, 659.25, now + 0.03, 0.008, 0.26, 0.14, this.inputNode);
+    this.spawnTone('sine', 783.99, 783.99, now + 0.06, 0.01, 0.28, 0.13, this.inputNode);
+  }
+
+  /** Escalating 4-round rhythmic pulse: R1 sub -> R2 bass -> R3 arp -> R4 double-time percussion. */
+  private playSequencerStep(round: RoundNumber, step: number, now: number, stepDur: number): void {
+    if (!this.inputNode) return;
+    const isMajorBeat = round === 4 ? step % 2 === 0 : true;
+
+    // R1+: minimal sub-pulse.
+    if (isMajorBeat) {
+      this.spawnTone('sine', 55, 44, now, 0.006, 0.16, 0.1, this.inputNode);
+    }
+
+    // R2+: bassline groove.
+    if (round >= 2 && isMajorBeat) {
+      const bassStep = round === 4 ? Math.floor(step / 2) : step;
+      const bassHz = BASS_PATTERN_HZ[bassStep % BASS_PATTERN_HZ.length]!;
+      this.spawnTone('triangle', bassHz, bassHz * 0.99, now, 0.005, Math.min(0.18, BASE_STEP_S * 0.72), 0.085, this.inputNode);
+    }
+
+    // R3+: tense minor arpeggio.
+    if (round >= 3 && isMajorBeat) {
+      const arpStep = round === 4 ? Math.floor(step / 2) : step;
+      const arpHz = ARP_PATTERN_HZ[arpStep % ARP_PATTERN_HZ.length]!;
+      this.spawnTone('square', arpHz, arpHz * 1.005, now, 0.003, 0.09, 0.045, this.inputNode);
+    }
+
+    // R4: double-time percussion hits every 0.125s.
+    if (round === 4) {
+      if (step % 4 === 2) {
+        this.spawnNoise('bandpass', 1800, 900, 1.4, now, 0.002, 0.06, 0.095);
+      } else {
+        this.spawnNoise('highpass', 6500, 8200, 1.2, now, 0.002, Math.min(0.035, stepDur * 0.35), 0.065);
+      }
+    }
+  }
+
+  private updateLockOn(lockOnProgress: number, now: number): void {
+    const p = clamp(lockOnProgress, 0, 1);
+    if (p <= 0 || !this.ctx || !this.inputNode) {
+      this.stopLockOn(now);
+      return;
+    }
+
+    const freq = LOCK_ON_FREQ_START_HZ * (LOCK_ON_FREQ_END_HZ / LOCK_ON_FREQ_START_HZ) ** p;
+    const gainLevel = 0.035 + 0.105 * p;
+    if (!this.lockOnOsc || !this.lockOnGain) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(gainLevel, now);
+      osc.connect(gain);
+      gain.connect(this.inputNode);
+
+      let cleaned = false;
+      const cleanup = (): void => {
+        if (cleaned) return;
+        cleaned = true;
+        if (this.lockOnTracked) {
+          this.activeSources.delete(this.lockOnTracked);
+        }
+        this.lockOnOsc = null;
+        this.lockOnGain = null;
+        this.lockOnTracked = null;
+        osc.disconnect?.();
+        gain.disconnect?.();
+      };
+      const tracked: TrackedSource = {
+        stop: (when: number) => {
+          try {
+            osc.stop(when);
+          } catch {
+            // Ignore already-stopped nodes.
+          }
+        },
+        cleanup,
+      };
+      this.lockOnOsc = osc;
+      this.lockOnGain = gain;
+      this.lockOnTracked = tracked;
+      this.activeSources.add(tracked);
+      osc.onended = cleanup;
+      osc.start(now);
+      return;
+    }
+
+    this.lockOnOsc.frequency.setValueAtTime(freq, now);
+    this.lockOnGain.gain.setValueAtTime(gainLevel, now);
+  }
+
+  private stopLockOn(now: number): void {
+    if (!this.lockOnTracked) return;
+    const tracked = this.lockOnTracked;
+    tracked.stop(now);
+    tracked.cleanup();
   }
 
   /** Rising metallic spark chime whose pitch scales smoothly with active combo. */

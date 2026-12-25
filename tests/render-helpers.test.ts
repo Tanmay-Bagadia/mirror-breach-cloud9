@@ -2,30 +2,106 @@ import { describe, expect, it } from 'vitest';
 import { hexToRgba, PALETTE } from '../src/render/palette';
 import {
   DampedSpring,
+  easeOutBack,
+  FEEDBACK_TIERS,
   FloatingPopupPool,
   formatRoundTimer,
   GHOST_PILL_FONT_PX,
+  HitStopController,
   interpolatePos,
   layoutGhostLabelPills,
   MotionRibbon,
   ParticlePool,
   RIBBON_CAPACITY,
   sampleRewindPath,
+  SquashStretchTween,
+  TraumaCamera,
 } from '../src/render/effects';
-import { BLOOM_HEIGHT, BLOOM_SCALE, BLOOM_WIDTH } from '../src/render/sprites';
+import {
+  BLOOM_HEIGHT,
+  BLOOM_SCALE,
+  BLOOM_WIDTH,
+  EXTRUDE_SCALE,
+  GRAIN_TILE_SIZE,
+  HATCH_TILE_SIZE,
+  projectExtrudedVertex,
+} from '../src/render/sprites';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../src/engine/types';
 
 describe('render palette and pure-math helpers', () => {
-  it('locks the 4-color palette and half-resolution bloom dimensions', () => {
-    expect(PALETTE.floor).toBe('#070B14');
-    expect(PALETTE.grid).toBe('#132038');
-    expect(PALETTE.cyan).toBe('#22D3EE');
-    expect(PALETTE.crimson).toBe('#F43F5E');
-    expect(PALETTE.gold).toBe('#F59E0B');
-    expect(hexToRgba(PALETTE.cyan, 0.5)).toBe('rgba(34, 211, 238, 0.5)');
+  it('locks the Daylight Architectural Blueprint palette and baked tile dimensions', () => {
+    expect(PALETTE.floor).toBe('#EFECE6');
+    expect(PALETTE.grid).toBe('#DDD7CC');
+    expect(PALETTE.paper).toBe('#F7F4EE');
+    expect(PALETTE.ink).toBe('#14171D');
+    expect(PALETTE.wall).toBe('#181B22');
+    expect(PALETTE.wallSide).toBe('#2A2F3A');
+    expect(PALETTE.wallRoof).toBe('#14171D');
+    expect(PALETTE.wallShadow).toBe('rgba(24, 27, 34, 0.16)');
+    expect(PALETTE.blue).toBe('#009EE2');
+    expect(PALETTE.blueOutline).toBe('#0A2538');
+    expect(PALETTE.crimson).toBe('#E62626');
+    expect(PALETTE.gold).toBe('#D99200');
+    expect(hexToRgba(PALETTE.blue, 0.5)).toBe('rgba(0, 158, 226, 0.5)');
+    expect(GRAIN_TILE_SIZE).toBe(128);
+    expect(HATCH_TILE_SIZE).toBe(24);
+    expect(EXTRUDE_SCALE).toBe(1.045);
     expect(BLOOM_SCALE).toBe(0.5);
     expect(BLOOM_WIDTH).toBe(WORLD_WIDTH / 2);
     expect(BLOOM_HEIGHT).toBe(WORLD_HEIGHT / 2);
+  });
+
+  it('projects extruded 2.5D roof vertices outward from arena center by 1.045x', () => {
+    const center = projectExtrudedVertex(WORLD_WIDTH / 2, WORLD_HEIGHT / 2);
+    expect(center).toEqual({ x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 });
+
+    const corner = projectExtrudedVertex(WORLD_WIDTH / 2 + 200, WORLD_HEIGHT / 2 - 100);
+    expect(corner.x).toBeCloseTo(WORLD_WIDTH / 2 + 209, 6);
+    expect(corner.y).toBeCloseTo(WORLD_HEIGHT / 2 - 104.5, 6);
+  });
+
+  it('decays TraumaCamera to exact rest on real time and shares HitStopController deadlines', () => {
+    expect(FEEDBACK_TIERS.small.hitStopS).toBe(0);
+    expect(FEEDBACK_TIERS.medium.hitStopS).toBe(0.045);
+    expect(FEEDBACK_TIERS.large.hitStopS).toBe(0.045);
+
+    // Trauma reaches 0 within 1 / decay real seconds and snaps cleanly to (0, 0, 0).
+    const cam = new TraumaCamera(1.6, 12, 8, 0.014, 1.0);
+    cam.addTrauma(1.0);
+    const first = cam.step(1 / 60);
+    expect(Math.hypot(first.offsetX, first.offsetY)).toBeGreaterThan(0);
+    for (let i = 0; i < 40; i++) cam.step(1 / 60);
+    expect(cam.trauma).toBe(0);
+    expect(cam.offsetX).toBe(0);
+    expect(cam.offsetY).toBe(0);
+    expect(cam.roll).toBe(0);
+
+    // Two overlapping 45ms hit-stops fired 30ms apart share one deadline & restore pre-hit scale.
+    const hitStop = new HitStopController();
+    expect(hitStop.timeScale).toBe(1);
+    hitStop.trigger(0.045, 1000, 0);
+    expect(hitStop.timeScale).toBe(0);
+    expect(hitStop.update(1030)).toBe(0);
+    hitStop.trigger(0.045, 1030, 0); // deadline advances to 1075ms
+    expect(hitStop.update(1046)).toBe(0); // first deadline must NOT restore early
+    expect(hitStop.update(1074)).toBe(0);
+    expect(hitStop.update(1075)).toBe(1);
+    expect(hitStop.isActive).toBe(false);
+
+    // Reset mid-freeze restores cleanly.
+    hitStop.trigger(0.045, 2000, 0);
+    hitStop.reset(1);
+    expect(hitStop.timeScale).toBe(1);
+    expect(hitStop.isActive).toBe(false);
+
+    // Squash-and-stretch overshoots via easeOutBack and snaps back to (1, 1).
+    expect(easeOutBack(0.7)).toBeGreaterThan(1);
+    const squash = new SquashStretchTween();
+    squash.trigger(1.42, 0.7, Math.PI / 4, 0.2);
+    expect(squash.scaleX).toBe(1.42);
+    for (let i = 0; i < 20; i++) squash.step(1 / 60);
+    expect(squash.scaleX).toBe(1);
+    expect(squash.scaleY).toBe(1);
   });
 
   it('interpolates positions cleanly across alpha in [0, 1]', () => {

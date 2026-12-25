@@ -17,7 +17,9 @@ import {
   type Vec2,
 } from '../engine/types';
 import {
+  AfterimagePool,
   DampedSpring,
+  FEEDBACK_TIERS,
   FloatingPopupPool,
   formatRoundTimer,
   GHOST_PILL_FONT_PX,
@@ -26,32 +28,57 @@ import {
   MotionRibbon,
   ParticlePool,
   sampleRewindPath,
+  SquashStretchTween,
+  TraumaCamera,
+  type FeedbackTier,
 } from './effects';
 import { hexToRgba, PALETTE } from './palette';
-import { bakeArenaBackdrop, createGlowSpriteAtlas, type GlowSpriteAtlas } from './sprites';
+import {
+  bakeArenaBackdrop,
+  createSpriteAtlas,
+  HATCH_TILE_SIZE,
+  type SpriteAtlas,
+} from './sprites';
 
 const LETHAL_HALF_RAD = ((LETHAL_CONE_DEG * 0.5) * Math.PI) / 180;
 const VISUAL_HALF_RAD = ((VISUAL_CONE_DEG * 0.5) * Math.PI) / 180;
-const MAX_SHAKE_PX = 6;
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+const REWIND_SLICE_COUNT = 18;
+const REWIND_SLICE_HEIGHT = WORLD_HEIGHT / REWIND_SLICE_COUNT;
+const CHROMA_SPLIT_PX = 3;
 
 export interface CanvasRendererOptions {
   showCanvasHud?: boolean;
+  onHitStop?: (durationS: number) => void;
+}
+
+function hashBand(frameBucket: number, band: number): number {
+  let h = (frameBucket * 374761393 + band * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177;
+  h = h ^ (h >>> 16);
+  return ((h >>> 0) % 1000) / 1000;
 }
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly atlas: GlowSpriteAtlas;
+  private readonly atlas: SpriteAtlas;
+  private readonly vignetteCanvas: HTMLCanvasElement;
   private readonly ribbon = new MotionRibbon();
+  private readonly afterimages = new AfterimagePool(12);
   private readonly particles = new ParticlePool(160);
   private readonly popups = new FloatingPopupPool(12);
-  private readonly shakeX = new DampedSpring(280, 20);
-  private readonly shakeY = new DampedSpring(280, 20);
+  private readonly traumaCamera = new TraumaCamera(1.6, 12, 8, 0.014, 1.0);
+  private readonly playerSquash = new SquashStretchTween();
   private readonly comboSpring = new DampedSpring(260, 16);
 
   private showCanvasHud: boolean;
+  private readonly onHitStop?: (durationS: number) => void;
   private clockS = 0;
   private hitstopFlashAlpha = 0;
+  private hitstopFlashColor: string = PALETTE.paper;
+  private afterimageAccumS = 0;
+  private dashReadyPulse = 0;
+  private wasDashReady = true;
   private lastRound: RoundNumber = 1;
   private lastPhase: EngineSnapshot['phase'] = 'ready';
   private lastPlayerPos: Vec2 | null = null;
@@ -66,8 +93,32 @@ export class CanvasRenderer {
       throw new Error('Failed to acquire 2D rendering context');
     }
     this.ctx = ctx;
-    this.atlas = createGlowSpriteAtlas();
+    this.atlas = createSpriteAtlas();
+    this.vignetteCanvas = this.bakeLockOnVignette();
     this.showCanvasHud = options.showCanvasHud ?? true;
+    this.onHitStop = options.onHitStop;
+  }
+
+  private bakeLockOnVignette(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = WORLD_WIDTH;
+    c.height = WORLD_HEIGHT;
+    const vctx = c.getContext('2d');
+    if (!vctx) return c;
+    const grad = vctx.createRadialGradient(
+      WORLD_WIDTH / 2,
+      WORLD_HEIGHT / 2,
+      WORLD_HEIGHT * 0.42,
+      WORLD_WIDTH / 2,
+      WORLD_HEIGHT / 2,
+      WORLD_WIDTH * 0.62,
+    );
+    grad.addColorStop(0, hexToRgba(PALETTE.crimson, 0));
+    grad.addColorStop(0.68, hexToRgba(PALETTE.crimson, 0.14));
+    grad.addColorStop(1, hexToRgba(PALETTE.crimson, 0.48));
+    vctx.fillStyle = grad;
+    vctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    return c;
   }
 
   setShowCanvasHud(visible: boolean): void {
@@ -76,12 +127,16 @@ export class CanvasRenderer {
 
   resetEffects(): void {
     this.ribbon.clear();
+    this.afterimages.clear();
     this.particles.clear();
     this.popups.clear();
-    this.shakeX.reset();
-    this.shakeY.reset();
+    this.traumaCamera.reset();
+    this.playerSquash.reset();
     this.comboSpring.reset();
     this.hitstopFlashAlpha = 0;
+    this.afterimageAccumS = 0;
+    this.dashReadyPulse = 0;
+    this.wasDashReady = true;
     this.lastPlayerPos = null;
     this.lastCombo = 1;
   }
@@ -107,15 +162,16 @@ export class CanvasRenderer {
     );
   }
 
-  render(snapshot: EngineSnapshot, alpha: number, frameDtS: number): void {
-    const dt = Math.max(0, Math.min(0.05, Number.isFinite(frameDtS) ? frameDtS : 0));
+  render(snapshot: EngineSnapshot, alpha: number, unscaledDtS: number): void {
+    const dt = Math.max(0, Math.min(0.05, Number.isFinite(unscaledDtS) ? unscaledDtS : 0));
     this.clockS += dt;
 
     bakeArenaBackdrop(this.atlas, snapshot.seedKey, snapshot.arena.pillars);
-    this.consumeEvents(snapshot.events, snapshot.phase);
+    this.consumeEvents(snapshot.events, snapshot.phase, snapshot.isAttract);
 
     if (snapshot.round !== this.lastRound || (snapshot.phase === 'playing' && this.lastPhase === 'caught')) {
       this.ribbon.clear();
+      this.afterimages.clear();
       this.lastPlayerPos = null;
     }
     this.lastRound = snapshot.round;
@@ -126,10 +182,19 @@ export class CanvasRenderer {
     }
     this.lastCombo = snapshot.comboMult;
 
+    const dashReady = snapshot.dashCooldownProgress >= 1;
+    if (dashReady && !this.wasDashReady) {
+      this.dashReadyPulse = 1;
+    }
+    this.wasDashReady = dashReady;
+    this.dashReadyPulse = Math.max(0, this.dashReadyPulse - dt * 3.8);
+
+    // Strictly decay camera shake, hit-stop flash, squash-stretch, afterimages, particles & popups on real wall-clock dt
     this.particles.step(dt);
     this.popups.step(dt);
-    const sx = Math.max(-MAX_SHAKE_PX, Math.min(MAX_SHAKE_PX, this.shakeX.step(dt)));
-    const sy = Math.max(-MAX_SHAKE_PX, Math.min(MAX_SHAKE_PX, this.shakeY.step(dt)));
+    this.afterimages.step(dt);
+    const cam = this.traumaCamera.step(dt);
+    const squash = this.playerSquash.step(dt);
     this.comboSpring.step(dt);
     this.hitstopFlashAlpha = Math.max(0, this.hitstopFlashAlpha - dt * 4.5);
 
@@ -137,6 +202,7 @@ export class CanvasRenderer {
       snapshot.phase === 'playing' || snapshot.phase === 'attract'
         ? interpolatePos(snapshot.prevPlayerPos, snapshot.playerPos, alpha)
         : snapshot.playerPos;
+
     if (snapshot.phase === 'playing' || snapshot.phase === 'attract') {
       if (
         this.lastPlayerPos === null ||
@@ -146,250 +212,437 @@ export class CanvasRenderer {
       }
       this.ribbon.push(playerPos.x, playerPos.y);
       this.lastPlayerPos = playerPos;
-    }
 
-    const ctx = this.ctx;
-    const bloomCtx = this.atlas.bloomCtx;
-
-    // Clear half-res bloom canvas and seed with pre-baked static pillar rim glow
-    bloomCtx.save();
-    bloomCtx.setTransform(1, 0, 0, 1, 0, 0);
-    bloomCtx.clearRect(0, 0, this.atlas.bloomCanvas.width, this.atlas.bloomCanvas.height);
-    bloomCtx.drawImage(this.atlas.backdropBloomCanvas, 0, 0);
-    bloomCtx.restore();
-
-    ctx.save();
-    ctx.fillStyle = PALETTE.floor;
-    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-
-    if (sx !== 0 || sy !== 0) {
-      ctx.translate(sx, sy);
-    }
-
-    // 1. Pre-baked obsidian circuit floor & beveled cover pillars
-    ctx.drawImage(this.atlas.backdropCanvas, 0, 0);
-
-    // 2. Spawn & Exit corner beacons
-    this.drawSpawnBeacon(ctx, bloomCtx, snapshot.arena.spawn);
-    this.drawExitBeacon(ctx, bloomCtx, snapshot.arena.exit, snapshot.coreCollected);
-
-    // 3. Historical dotted ghost patrol trails
-    for (let i = 0; i < snapshot.ghostTracks.length; i++) {
-      this.drawDottedTrack(ctx, snapshot.ghostTracks[i]!.frames, 0.34);
-    }
-
-    // 4. Ray-casted laser cones (turret + ghosts)
-    this.drawLaserCone(ctx, bloomCtx, snapshot.turret.pos, snapshot.turret.angleDeg, snapshot.turret.conePolygon, false);
-    for (const ghost of snapshot.ghosts) {
-      this.drawLaserCone(ctx, bloomCtx, ghost.pos, ghost.angleDeg, ghost.conePolygon, ghost.isWarmingUp);
-    }
-
-    // 5. Collectibles (Data Core + optional +x1 Gold Shards)
-    for (const item of snapshot.collectibles) {
-      if (!item.collected) {
-        this.drawCollectible(ctx, bloomCtx, item);
+      if (snapshot.isDashing) {
+        this.afterimageAccumS += dt;
+        if (this.afterimageAccumS >= 0.022) {
+          this.afterimageAccumS = 0;
+          const dashAngle = Math.atan2(snapshot.dashDir.y, snapshot.dashDir.x);
+          this.afterimages.spawn(playerPos.x, playerPos.y, snapshot.playerAngleDeg, dashAngle, 0.16);
+        }
+      } else {
+        this.afterimageAccumS = 0.022;
       }
     }
 
-    // 6. Central Turret & Past-Self Ghost Drones (+ non-overlapping clamped label pills)
-    this.drawTurret(ctx, bloomCtx, snapshot.turret);
-    for (const ghost of snapshot.ghosts) {
-      this.drawGhost(ctx, bloomCtx, ghost);
-    }
-    this.drawGhostLabels(ctx, snapshot.ghosts, playerPos);
+    const ctx = this.ctx;
+    const isRewinding = snapshot.phase === 'hitstop' || snapshot.phase === 'rewinding';
 
-    // 7. Player Ribbon & Glowing Diamond (or tape-rewind overlay)
-    if (snapshot.phase === 'hitstop' || snapshot.phase === 'rewinding') {
-      this.drawRewindSequence(ctx, bloomCtx, snapshot);
-    } else {
-      this.ribbon.draw(ctx, bloomCtx, PALETTE.cyan);
-      this.drawPlayer(ctx, bloomCtx, playerPos, snapshot.playerAngleDeg, snapshot.phase === 'caught');
-    }
-
-    // 8. Round 4 Full Breach 3s detonation cascade
-    if (snapshot.phase === 'detonating') {
-      this.drawDetonationCascade(ctx, bloomCtx, snapshot);
-    }
-
-    // 9. Particles (graze sparks, rewind bursts, detonation arcs)
-    this.particles.draw(ctx, bloomCtx);
-
-    // 10. Composite 0.5x offscreen bloom canvas via additive 'lighter'
+    // Outer frame fill in ink so trauma shake edges stay crisp and clean
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.85;
-    ctx.drawImage(this.atlas.bloomCanvas, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+    if (cam.offsetX !== 0 || cam.offsetY !== 0 || cam.roll !== 0) {
+      ctx.translate(WORLD_WIDTH / 2 + cam.offsetX, WORLD_HEIGHT / 2 + cam.offsetY);
+      ctx.rotate(cam.roll);
+      ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
+    }
+
+    if (isRewinding) {
+      const fctx = this.atlas.frameCtx;
+      this.drawWorldScene(fctx, snapshot, playerPos, squash, true);
+      this.blitChronosRewind(ctx, snapshot);
+    } else {
+      this.drawWorldScene(ctx, snapshot, playerPos, squash, false);
+    }
+
     ctx.restore();
 
-    // 11. Floating popups & hit-stop flash
+    // Screen-space lock-on crimson vignette & frame warning (outside shake)
+    if (snapshot.lockOnProgress > 0 && snapshot.phase === 'playing' && !snapshot.isDashing) {
+      this.drawLockOnVignette(ctx, snapshot.lockOnProgress);
+    }
+
+    // Floating Swiss Brutalist popups (un-glitched & always readable)
     this.popups.draw(ctx);
-    if (this.hitstopFlashAlpha > 0.01) {
-      ctx.fillStyle = hexToRgba(PALETTE.white, this.hitstopFlashAlpha);
+
+    // Subtle WCAG-safe matte flash tint on major impacts
+    if (this.hitstopFlashAlpha > 0.008) {
+      ctx.fillStyle = hexToRgba(this.hitstopFlashColor, this.hitstopFlashAlpha);
       ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     }
 
-    ctx.restore();
-
-    // 12. Crisp top telemetry strip, round banner & status prompt
     if (this.showCanvasHud) {
       this.drawTopHud(ctx, snapshot);
       this.drawBannerAndPrompts(ctx, snapshot);
     }
   }
 
-  private consumeEvents(events: readonly SimulationEvent[], phase: EngineSnapshot['phase']): void {
+  private drawWorldScene(
+    ctx: CanvasRenderingContext2D,
+    snapshot: EngineSnapshot,
+    playerPos: Vec2,
+    squash: { scaleX: number; scaleY: number; angleRad: number },
+    isRewinding: boolean,
+  ): void {
+    // 1. Matte alabaster floor + 128x128 grain + drafting grid + unified cast shadows
+    ctx.drawImage(this.atlas.backdropCanvas, 0, 0);
+
+    // 2. Architectural Spawn & Exit markings
+    this.drawSpawnBeacon(ctx, snapshot.arena.spawn);
+    this.drawExitBeacon(ctx, snapshot.arena.exit, snapshot.coreCollected);
+
+    // 3. Historical dotted ghost trails in Cloud9 Electric Blue with dark outlines
+    for (let i = 0; i < snapshot.ghostTracks.length; i++) {
+      this.drawDottedTrack(ctx, snapshot.ghostTracks[i]!.frames);
+    }
+
+    // 4. Ray-casted laser cones in Signal Crimson with animated 45° diagonal hazard-hatch pattern
+    this.drawLaserCone(ctx, snapshot.turret.pos, snapshot.turret.angleDeg, snapshot.turret.conePolygon, false);
+    for (const ghost of snapshot.ghosts) {
+      this.drawLaserCone(ctx, ghost.pos, ghost.angleDeg, ghost.conePolygon, ghost.isWarmingUp);
+    }
+
+    // 5. 2.5D Extruded charcoal vault walls & pillars (drawn above cones so roofs stay razor-sharp)
+    ctx.drawImage(this.atlas.pillarsCanvas, 0, 0);
+
+    // 6. Matte Gold Vault Core (large rotating octagon) & Risk Shards (small crisp diamonds)
+    for (const item of snapshot.collectibles) {
+      if (!item.collected) {
+        this.drawCollectible(ctx, item);
+      }
+    }
+
+    // 7. Central turret & past-self ghost drones
+    this.drawTurret(ctx, snapshot.turret);
+    for (const ghost of snapshot.ghosts) {
+      this.drawGhost(ctx, ghost);
+    }
+
+    // 8. Rewind scrubbing path OR Player ribbon + afterimages + dash ring + velocity-squashed actor
+    if (isRewinding) {
+      this.drawRewindSequence(ctx, snapshot);
+    } else {
+      this.ribbon.draw(ctx, PALETTE.blue, PALETTE.blueOutline);
+      this.afterimages.draw(ctx, PLAYER_VISUAL_RADIUS);
+      this.drawPlayer(
+        ctx,
+        playerPos,
+        snapshot.playerAngleDeg,
+        snapshot.phase === 'caught',
+        snapshot.isDashing,
+        snapshot.dashDir,
+        snapshot.dashCooldownProgress,
+        snapshot.lockOnProgress,
+        squash,
+      );
+    }
+
+    // 9. Round 4 Full Breach 3s detonation cascade
+    if (snapshot.phase === 'detonating') {
+      this.drawDetonationCascade(ctx, snapshot);
+    }
+
+    // 10. Crisp geometric ink-cased particles
+    this.particles.draw(ctx);
+
+    // 11. Ghost label pills (clamped, disjoint, Swiss Brutalist style)
+    this.drawGhostLabels(ctx, snapshot.ghosts, playerPos);
+  }
+
+  private blitChronosRewind(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
+    const progress = snapshot.phase === 'hitstop' ? 0 : snapshot.rewindProgress;
+    const intensity =
+      snapshot.phase === 'hitstop' ? 0.65 : 0.25 + 0.75 * Math.sin(progress * Math.PI);
+    const frameBucket = Math.floor(this.clockS * 30);
+
+    // Base unshifted frame
+    ctx.drawImage(this.atlas.frameCanvas, 0, 0);
+
+    // Horizontal scanline slice-offsets scrubbing like analog tape
+    for (let band = 0; band < REWIND_SLICE_COUNT; band++) {
+      const n = hashBand(frameBucket, band);
+      if (n < 0.38) continue;
+      const sy = Math.floor(band * REWIND_SLICE_HEIGHT);
+      const sh = Math.ceil(REWIND_SLICE_HEIGHT);
+      const dx = Math.round(((n - 0.69) * 2.2) * 18 * intensity);
+      if (dx === 0) continue;
+
+      ctx.drawImage(
+        this.atlas.frameCanvas,
+        0,
+        sy,
+        WORLD_WIDTH,
+        sh,
+        dx,
+        sy,
+        WORLD_WIDTH,
+        sh,
+      );
+
+      // Subtle 3px chromatic fringe ticks at displaced band edges (crisp daylight-safe tint)
+      ctx.fillStyle = hexToRgba(PALETTE.crimson, 0.11 * intensity);
+      ctx.fillRect(0, sy, WORLD_WIDTH, 2);
+      ctx.fillStyle = hexToRgba(PALETTE.blue, 0.11 * intensity);
+      ctx.fillRect(0, sy + sh - 2, WORLD_WIDTH, 2);
+    }
+
+    // Subtle crisp architectural scanline veil
+    ctx.save();
+    ctx.fillStyle = hexToRgba(PALETTE.ink, 0.055 * intensity);
+    for (let y = 0; y < WORLD_HEIGHT; y += 6) {
+      ctx.fillRect(0, y, WORLD_WIDTH, 1);
+    }
+    ctx.restore();
+
+    // Subtle rewind border stamp
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(PALETTE.blue, 0.7);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, WORLD_WIDTH - 4, WORLD_HEIGHT - 4);
+    ctx.restore();
+  }
+
+  private triggerFeedback(tier: FeedbackTier, isAttract: boolean, triggerStop: boolean): void {
+    const spec = FEEDBACK_TIERS[tier];
+    this.traumaCamera.addTrauma(isAttract ? spec.trauma * 0.35 : spec.trauma);
+    if (triggerStop && !isAttract && spec.hitStopS > 0 && this.onHitStop) {
+      this.onHitStop(spec.hitStopS);
+    }
+  }
+
+  private consumeEvents(
+    events: readonly SimulationEvent[],
+    phase: EngineSnapshot['phase'],
+    isAttract: boolean,
+  ): void {
     for (const ev of events) {
       switch (ev.type) {
         case 'graze':
-          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 18, PALETTE.gold, 240, 0.45);
-          this.popups.spawn(ev.pos.x, ev.pos.y - 22, 'GRAZE +x1', PALETTE.gold, 0.72);
-          this.shakeX.impulse((ev.pos.x % 2 === 0 ? 1 : -1) * 48);
-          this.shakeY.impulse(-34);
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 12, PALETTE.gold, 240, 0.44);
+          this.popups.spawn(ev.pos.x, ev.pos.y - 26, 'GRAZE +x1', PALETTE.gold, 0.72, PALETTE.ink);
+          this.triggerFeedback('small', isAttract, false);
           break;
         case 'core_pickup':
-          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 26, PALETTE.gold, 280, 0.55);
-          this.popups.spawn(ev.pos.x, ev.pos.y - 28, 'CORE LOCKED', PALETTE.gold, 0.8);
-          this.shakeY.impulse(42);
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 22, PALETTE.gold, 290, 0.52);
+          this.popups.spawn(ev.pos.x, ev.pos.y - 32, 'CORE LOCKED', PALETTE.gold, 0.85, PALETTE.ink);
+          this.hitstopFlashColor = PALETTE.goldLight;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.14;
+          this.triggerFeedback('medium', isAttract, true);
           break;
         case 'shard_pickup':
-          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 20, PALETTE.gold, 230, 0.5);
-          this.popups.spawn(ev.pos.x, ev.pos.y - 24, `SHARD x${ev.combo}`, PALETTE.gold, 0.75);
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 14, PALETTE.gold, 240, 0.46);
+          this.popups.spawn(
+            ev.pos.x,
+            ev.pos.y - 26,
+            `SHARD +${ev.points ?? 300}`,
+            PALETTE.gold,
+            0.78,
+            PALETTE.ink,
+          );
+          this.triggerFeedback('small', isAttract, false);
+          break;
+        case 'dash_start': {
+          const dashAng = Math.atan2(ev.dir.y, ev.dir.x);
+          this.playerSquash.trigger(1.42, 0.7, dashAng, 0.22);
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 8, PALETTE.blue, 220, 0.28);
+          this.triggerFeedback('small', isAttract, false);
+          break;
+        }
+        case 'phase_graze':
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 18, PALETTE.blue, 280, 0.48);
+          this.popups.spawn(
+            ev.pos.x,
+            ev.pos.y - 30,
+            `PHASE GRAZE +${ev.points}`,
+            PALETTE.blue,
+            0.84,
+            PALETTE.ink,
+          );
+          this.hitstopFlashColor = PALETTE.blue;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.12;
+          this.triggerFeedback('medium', isAttract, true);
+          break;
+        case 'close_call':
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 20, PALETTE.crimson, 270, 0.46);
+          this.popups.spawn(
+            ev.pos.x,
+            ev.pos.y - 32,
+            `CLOSE CALL +${ev.points}`,
+            PALETTE.crimson,
+            0.86,
+            PALETTE.white,
+          );
+          this.hitstopFlashColor = PALETTE.paper;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.14;
+          this.triggerFeedback('medium', isAttract, true);
           break;
         case 'round_clear':
-          this.hitstopFlashAlpha = 0.28;
-          this.particles.spawnBurst(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 18, PALETTE.cyan, 180, 0.45);
-          this.shakeX.impulse(85);
-          this.shakeY.impulse(-60);
+          this.hitstopFlashColor = PALETTE.paper;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.18;
+          this.particles.spawnBurst(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 18, PALETTE.blue, 200, 0.46);
+          // Simulation natively enters its 45ms 'hitstop' phase on round_clear.
+          this.triggerFeedback('large', isAttract, false);
           break;
         case 'rewind_start':
           this.ribbon.clear();
+          this.afterimages.clear();
           break;
         case 'player_caught':
-          this.hitstopFlashAlpha = 0.22;
-          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 34, PALETTE.crimson, 300, 0.65);
-          this.shakeX.impulse(120);
-          this.shakeY.impulse(95);
+          this.hitstopFlashColor = PALETTE.crimson;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.18;
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 32, PALETTE.crimson, 320, 0.62);
+          this.triggerFeedback('large', isAttract, true);
           break;
         case 'detonation_tick':
-          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 22, PALETTE.gold, 340, 0.65);
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 18, PALETTE.gold, 340, 0.62);
           this.popups.spawn(
             ev.pos.x + ((ev.pointsAwarded % 90) - 45),
             ev.pos.y - 36,
             `+${ev.pointsAwarded}`,
             PALETTE.gold,
-            0.75,
+            0.76,
+            PALETTE.ink,
           );
-          this.shakeY.impulse(-38);
+          this.triggerFeedback('small', isAttract, false);
           break;
         case 'full_breach':
-          this.hitstopFlashAlpha = 0.34;
-          this.particles.spawnBurst(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 48, PALETTE.gold, 380, 0.85);
+          this.hitstopFlashColor = PALETTE.goldLight;
+          this.hitstopFlashAlpha = isAttract ? 0 : 0.2;
+          this.particles.spawnBurst(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 42, PALETTE.gold, 380, 0.85);
+          this.triggerFeedback('large', isAttract, false);
           break;
         case 'ghost_live':
           if (phase === 'playing') {
-            this.shakeX.impulse(28);
+            this.triggerFeedback('small', isAttract, false);
           }
           break;
       }
     }
   }
 
-  private drawGlowOrb(
-    bloomCtx: CanvasRenderingContext2D,
-    orb: HTMLCanvasElement,
-    x: number,
-    y: number,
-    radius: number,
-    alpha: number,
-  ): void {
-    if (alpha <= 0.01) return;
-    bloomCtx.save();
-    bloomCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
-    bloomCtx.drawImage(orb, x - radius, y - radius, radius * 2, radius * 2);
-    bloomCtx.restore();
+  private drawLockOnVignette(ctx: CanvasRenderingContext2D, lockOnProgress: number): void {
+    const p = Math.max(0, Math.min(1, lockOnProgress));
+    ctx.save();
+    ctx.globalAlpha = 0.22 + p * 0.78;
+    ctx.drawImage(this.vignetteCanvas, 0, 0);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.35 + p * 0.6);
+    ctx.lineWidth = 2 + p * 6;
+    ctx.strokeRect(1, 1, WORLD_WIDTH - 2, WORLD_HEIGHT - 2);
+    ctx.restore();
   }
 
-  private drawSpawnBeacon(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    pos: Vec2,
-  ): void {
+  private drawSpawnBeacon(ctx: CanvasRenderingContext2D, pos: Vec2): void {
     ctx.save();
-    ctx.strokeStyle = hexToRgba(PALETTE.cyan, 0.42);
+    ctx.strokeStyle = hexToRgba(PALETTE.blueOutline, 0.38);
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 26, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, 24, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = PALETTE.blue;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 34, this.clockS * 0.6, this.clockS * 0.6 + Math.PI * 2);
+    ctx.arc(pos.x, pos.y, 32, this.clockS * 0.55, this.clockS * 0.55 + Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = hexToRgba(PALETTE.cyan, 0.65);
-    ctx.font = `700 10px ${MONO_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('SPAWN', pos.x, pos.y + 46);
-    ctx.restore();
+    // Architectural crosshair ticks
+    ctx.strokeStyle = hexToRgba(PALETTE.ink, 0.32);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pos.x - 10, pos.y);
+    ctx.lineTo(pos.x + 10, pos.y);
+    ctx.moveTo(pos.x, pos.y - 10);
+    ctx.lineTo(pos.x, pos.y + 10);
+    ctx.stroke();
 
-    this.drawGlowOrb(bloomCtx, this.atlas.cyanOrb, pos.x, pos.y, 38, 0.3);
+    ctx.fillStyle = PALETTE.blueOutline;
+    ctx.font = `800 10px ${MONO_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('SPAWN', pos.x, pos.y + 38);
+    ctx.restore();
   }
 
-  private drawExitBeacon(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    pos: Vec2,
-    unlocked: boolean,
-  ): void {
+  private drawExitBeacon(ctx: CanvasRenderingContext2D, pos: Vec2, unlocked: boolean): void {
     const pulse = 0.5 + 0.5 * Math.sin(this.clockS * 6.5);
-    const color = unlocked ? PALETTE.gold : PALETTE.cyan;
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
-    ctx.strokeStyle = hexToRgba(color, unlocked ? 0.92 : 0.32);
-    ctx.lineWidth = unlocked ? 2.8 : 1.5;
-    if (!unlocked) ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 32 + (unlocked ? pulse * 5 : 0), 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    // Rotating diamond frame
-    ctx.rotate(this.clockS * (unlocked ? 1.8 : 0.35));
-    const r = 18;
+    if (unlocked) {
+      ctx.fillStyle = PALETTE.wallShadow;
+      ctx.beginPath();
+      ctx.arc(4, 5, 32 + pulse * 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = hexToRgba(PALETTE.gold, 0.24 + pulse * 0.14);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 32 + pulse * 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 27 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = hexToRgba(PALETTE.ink, 0.34);
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Rotating square/diamond gate emblem
+    ctx.rotate(this.clockS * (unlocked ? 1.8 : 0.3));
+    const r = 16;
     ctx.beginPath();
     ctx.moveTo(0, -r);
     ctx.lineTo(r, 0);
     ctx.lineTo(0, r);
     ctx.lineTo(-r, 0);
     ctx.closePath();
-    ctx.strokeStyle = hexToRgba(color, unlocked ? 0.95 : 0.28);
-    ctx.stroke();
+    if (unlocked) {
+      ctx.fillStyle = PALETTE.gold;
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = hexToRgba(PALETTE.ink, 0.32);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
     ctx.restore();
 
     ctx.save();
-    ctx.fillStyle = hexToRgba(color, unlocked ? 0.95 : 0.45);
-    ctx.font = `700 10px ${MONO_FONT}`;
+    ctx.font = `900 11px ${MONO_FONT}`;
     ctx.textAlign = 'center';
-    ctx.fillText(unlocked ? 'EXIT LIVE' : 'LOCKED', pos.x, pos.y + 48);
-    ctx.restore();
-
+    ctx.textBaseline = 'top';
     if (unlocked) {
-      this.drawGlowOrb(bloomCtx, this.atlas.goldOrb, pos.x, pos.y, 62 + pulse * 14, 0.72);
+      const labelW = 76;
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(pos.x - labelW / 2 + 2, pos.y + 40 + 2, labelW, 18);
+      ctx.fillStyle = PALETTE.gold;
+      ctx.fillRect(pos.x - labelW / 2, pos.y + 40, labelW, 18);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(pos.x - labelW / 2, pos.y + 40, labelW, 18);
+      ctx.fillStyle = PALETTE.ink;
+      ctx.textBaseline = 'middle';
+      ctx.fillText('EXIT LIVE', pos.x, pos.y + 49.5);
+    } else {
+      ctx.fillStyle = hexToRgba(PALETTE.ink, 0.45);
+      ctx.fillText('LOCKED', pos.x, pos.y + 40);
     }
+    ctx.restore();
   }
 
-  private drawDottedTrack(
-    ctx: CanvasRenderingContext2D,
-    frames: readonly GhostTuple[],
-    alpha: number,
-  ): void {
+  private drawDottedTrack(ctx: CanvasRenderingContext2D, frames: readonly GhostTuple[]): void {
     if (frames.length < 2) return;
     ctx.save();
-    ctx.strokeStyle = hexToRgba(PALETTE.crimson, alpha);
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([5, 7]);
     ctx.beginPath();
     ctx.moveTo(frames[0]![0], frames[0]![1]);
     for (let i = 3; i < frames.length; i += 3) {
@@ -397,6 +650,16 @@ export class CanvasRenderer {
     }
     const last = frames[frames.length - 1]!;
     ctx.lineTo(last[0], last[1]);
+
+    // Crisp #0A2538 backing dash + Cloud9 Electric Blue core dash
+    ctx.setLineDash([6, 8]);
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = hexToRgba(PALETTE.blueOutline, 0.34);
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.strokeStyle = hexToRgba(PALETTE.blue, 0.72);
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -404,7 +667,6 @@ export class CanvasRenderer {
 
   private drawLaserCone(
     ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
     origin: Vec2,
     facingDeg: number,
     polygon: readonly Vec2[],
@@ -425,53 +687,65 @@ export class CanvasRenderer {
     if (isWarmingUp) {
       ctx.save();
       tracePolygon(ctx);
-      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.45);
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([7, 7]);
+      ctx.fillStyle = hexToRgba(PALETTE.crimson, 0.045);
+      ctx.fill();
+      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.55);
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 6]);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
       return;
     }
 
-    // Main translucent 60° wall-occluded cone wash
+    const hatchShift = (this.clockS * 34) % HATCH_TILE_SIZE;
+
+    // Clipped 60° wall-occluded graze cone with animated 45° diagonal hatch pattern
     ctx.save();
     tracePolygon(ctx);
     ctx.clip();
 
-    const outerGrad = ctx.createRadialGradient(origin.x, origin.y, 4, origin.x, origin.y, CONE_RANGE_PX);
-    outerGrad.addColorStop(0, hexToRgba(PALETTE.crimson, 0.34));
-    outerGrad.addColorStop(0.65, hexToRgba(PALETTE.crimson, 0.16));
-    outerGrad.addColorStop(1, hexToRgba(PALETTE.crimson, 0.05));
-    ctx.fillStyle = outerGrad;
+    ctx.save();
+    ctx.translate(hatchShift, hatchShift);
+    ctx.fillStyle = this.atlas.grazeHatchPattern ?? hexToRgba(PALETTE.crimson, 0.14);
     ctx.fillRect(
-      origin.x - CONE_RANGE_PX,
-      origin.y - CONE_RANGE_PX,
-      CONE_RANGE_PX * 2,
-      CONE_RANGE_PX * 2,
+      origin.x - CONE_RANGE_PX - HATCH_TILE_SIZE,
+      origin.y - CONE_RANGE_PX - HATCH_TILE_SIZE,
+      (CONE_RANGE_PX + HATCH_TILE_SIZE) * 2,
+      (CONE_RANGE_PX + HATCH_TILE_SIZE) * 2,
     );
+    ctx.restore();
 
-    // Distinct 42° lethal core wedge clipped strictly inside the ray-cast polygon
+    // Inner 42° lethal core wedge with bold animated hazard-hatch pattern
+    ctx.save();
     ctx.beginPath();
     ctx.moveTo(origin.x, origin.y);
     ctx.arc(origin.x, origin.y, CONE_RANGE_PX + 20, facingRad - LETHAL_HALF_RAD, facingRad + LETHAL_HALF_RAD);
     ctx.closePath();
-    const coreGrad = ctx.createRadialGradient(origin.x, origin.y, 2, origin.x, origin.y, CONE_RANGE_PX);
-    coreGrad.addColorStop(0, hexToRgba(PALETTE.crimson, 0.56));
-    coreGrad.addColorStop(0.65, hexToRgba(PALETTE.crimson, 0.3));
-    coreGrad.addColorStop(1, hexToRgba(PALETTE.crimson, 0.1));
-    ctx.fillStyle = coreGrad;
-    ctx.fill();
+    ctx.clip();
 
-    // Subtle radar range arcs & bisecting tick lines
-    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.24);
+    ctx.save();
+    ctx.translate(hatchShift, -hatchShift * 0.5);
+    ctx.fillStyle = this.atlas.lethalHatchPattern ?? hexToRgba(PALETTE.crimson, 0.34);
+    ctx.fillRect(
+      origin.x - CONE_RANGE_PX - HATCH_TILE_SIZE,
+      origin.y - CONE_RANGE_PX - HATCH_TILE_SIZE,
+      (CONE_RANGE_PX + HATCH_TILE_SIZE) * 2,
+      (CONE_RANGE_PX + HATCH_TILE_SIZE) * 2,
+    );
+    ctx.restore();
+    ctx.restore();
+
+    // Architectural range arcs & centerline inside cone
+    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.28);
     ctx.lineWidth = 1;
     for (let r = 85; r <= CONE_RANGE_PX; r += 85) {
       ctx.beginPath();
       ctx.arc(origin.x, origin.y, r, facingRad - VISUAL_HALF_RAD, facingRad + VISUAL_HALF_RAD);
       ctx.stroke();
     }
-    ctx.setLineDash([4, 6]);
+
+    ctx.setLineDash([5, 6]);
     ctx.beginPath();
     ctx.moveTo(origin.x, origin.y);
     ctx.lineTo(
@@ -481,9 +755,9 @@ export class CanvasRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Faint inner 42° lethal boundary rails
-    ctx.strokeStyle = hexToRgba(PALETTE.white, 0.18);
-    ctx.lineWidth = 1;
+    // Distinct 42° lethal boundary rails
+    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.78);
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(origin.x, origin.y);
     ctx.lineTo(
@@ -498,155 +772,212 @@ export class CanvasRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Crisp outer 60° cone border (traces clipped pillar wall segments with zero bleed)
+    // Razor-sharp outer 60° ray-cast polygon border (zero bleed across walls)
     ctx.save();
     tracePolygon(ctx);
-    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.86);
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = PALETTE.crimson;
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
-
-    // Half-res additive bloom cone (clipped to identical visibility polygon)
-    bloomCtx.save();
-    tracePolygon(bloomCtx);
-    bloomCtx.fillStyle = hexToRgba(PALETTE.crimson, 0.24);
-    bloomCtx.fill();
-    bloomCtx.strokeStyle = hexToRgba(PALETTE.crimson, 0.58);
-    bloomCtx.lineWidth = 3;
-    bloomCtx.stroke();
-    bloomCtx.restore();
   }
 
-  private drawCollectible(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    item: CollectibleEntity,
-  ): void {
+  private traceOctagon(ctx: CanvasRenderingContext2D, radius: number): void {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const px = Math.cos(a) * radius;
+      const py = Math.sin(a) * radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  private drawCollectible(ctx: CanvasRenderingContext2D, item: CollectibleEntity): void {
     const { x, y } = item.pos;
     const isCore = item.kind === 'core';
     const pulse = 0.5 + 0.5 * Math.sin(this.clockS * (isCore ? 4.2 : 5.4));
 
-    ctx.save();
-    ctx.translate(x, y);
-
     if (isCore) {
-      // Concentric rotating diamond Data Core matching reference image
-      for (let ring = 0; ring < 3; ring++) {
-        ctx.save();
-        const dir = ring % 2 === 0 ? 1 : -1;
-        ctx.rotate(this.clockS * dir * (0.65 + ring * 0.32));
-        const r = 24 - ring * 7 + pulse * 1.4;
-        ctx.beginPath();
-        ctx.moveTo(0, -r);
-        ctx.lineTo(r, 0);
-        ctx.lineTo(0, r);
-        ctx.lineTo(-r, 0);
-        ctx.closePath();
-        ctx.strokeStyle = hexToRgba(ring === 2 ? PALETTE.white : PALETTE.gold, 0.92 - ring * 0.08);
-        ctx.lineWidth = ring === 0 ? 2.4 : 1.7;
-        ctx.stroke();
-        ctx.restore();
-      }
+      // Large rotating Matte Gold Octagon Vault Core
+      const r = 22 + pulse * 1.6;
+      const rot = this.clockS * 0.75;
 
-      // 4 orbiting perimeter micro-nodes
+      // Hard-edge offset contact shadow
       ctx.save();
-      ctx.rotate(-this.clockS * 1.1);
+      ctx.translate(x + 5, y + 7);
+      ctx.rotate(rot);
+      this.traceOctagon(ctx, r);
+      ctx.fillStyle = PALETTE.wallShadow;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Orbiting architectural target brackets
+      ctx.save();
+      ctx.rotate(-this.clockS * 0.9);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 2;
       for (let k = 0; k < 4; k++) {
-        const ang = (k * Math.PI) / 2 + Math.PI / 4;
-        const nx = Math.cos(ang) * 32;
-        const ny = Math.sin(ang) * 32;
-        ctx.fillStyle = hexToRgba(PALETTE.gold, 0.85);
+        const a = (k * Math.PI) / 2;
         ctx.beginPath();
-        ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(0, 0, 31, a - 0.22, a + 0.22);
+        ctx.stroke();
       }
       ctx.restore();
 
-      ctx.fillStyle = PALETTE.white;
-      ctx.beginPath();
-      ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+      // Main rotating octagon body
+      ctx.save();
+      ctx.rotate(rot);
+      this.traceOctagon(ctx, r);
+      ctx.fillStyle = PALETTE.gold;
       ctx.fill();
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
 
-      ctx.fillStyle = hexToRgba(PALETTE.gold, 0.96);
-      ctx.font = `800 13px ${MONO_FONT}`;
+      // Counter-rotating inner bright facet octagon
+      ctx.rotate(-rot * 2.1);
+      this.traceOctagon(ctx, r * 0.58);
+      ctx.fillStyle = PALETTE.goldLight;
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp center rivet
+      ctx.fillStyle = PALETTE.white;
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // High-contrast stencil label pill
+      const bw = 48;
+      const bh = 18;
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(-bw / 2 + 2, 34 + 2, bw, bh);
+      ctx.fillStyle = PALETTE.paper;
+      ctx.fillRect(-bw / 2, 34, bw, bh);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(-bw / 2, 34, bw, bh);
+      ctx.fillStyle = PALETTE.ink;
+      ctx.font = `900 11px ${MONO_FONT}`;
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillText('CORE', 0, 36);
-
-      this.drawGlowOrb(bloomCtx, this.atlas.goldOrb, x, y, 74 + pulse * 14, 0.88);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CORE', 0, 43.5);
+      ctx.restore();
     } else {
-      // High-risk optional +x1 Gold Multiplier Shard
-      ctx.rotate(this.clockS * 1.8);
-      const r = 13 + pulse * 1.8;
+      // Small crisp Matte Gold Diamond Risk Shard
+      const r = 12.5 + pulse * 1.2;
+      const rot = this.clockS * 1.6;
+
+      ctx.save();
+      ctx.translate(x + 3.5, y + 5);
+      ctx.rotate(rot);
       ctx.beginPath();
       ctx.moveTo(0, -r);
       ctx.lineTo(r * 0.72, 0);
       ctx.lineTo(0, r);
       ctx.lineTo(-r * 0.72, 0);
       ctx.closePath();
-      ctx.fillStyle = hexToRgba(PALETTE.gold, 0.25);
+      ctx.fillStyle = PALETTE.wallShadow;
       ctx.fill();
-      ctx.strokeStyle = PALETTE.gold;
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.72, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.72, 0);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.gold;
+      ctx.fill();
+
+      // Crisp upper-left lighter facet
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(-r * 0.72, 0);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.goldLight;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.72, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.72, 0);
+      ctx.closePath();
+      ctx.strokeStyle = PALETTE.ink;
       ctx.lineWidth = 2;
       ctx.stroke();
-
       ctx.restore();
-      ctx.save();
-      ctx.fillStyle = hexToRgba(PALETTE.gold, 0.95);
-      ctx.font = `800 11px ${MONO_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText('+x1', x, y + 26);
-      this.drawGlowOrb(bloomCtx, this.atlas.goldOrb, x, y, 40, 0.62);
-    }
 
-    ctx.restore();
+      ctx.save();
+      ctx.font = `900 11px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText('+x1', x, y + 17);
+      ctx.restore();
+    }
   }
 
-  private drawTurret(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    turret: TurretState,
-  ): void {
+  private drawTurret(ctx: CanvasRenderingContext2D, turret: TurretState): void {
     const { x, y } = turret.pos;
     const rad = (turret.angleDeg * Math.PI) / 180;
+
+    // Hard-edge offset shadow
+    ctx.save();
+    ctx.translate(x + 5, y + 7);
+    this.traceOctagon(ctx, 21);
+    ctx.fillStyle = PALETTE.wallShadow;
+    ctx.fill();
+    ctx.restore();
 
     ctx.save();
     ctx.translate(x, y);
 
-    // Octagonal tactical plinth
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4 + Math.PI / 8;
-      const px = Math.cos(a) * 21;
-      const py = Math.sin(a) * 21;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.94);
+    // Charcoal octagonal tactical plinth
+    this.traceOctagon(ctx, 21);
+    ctx.fillStyle = PALETTE.wall;
     ctx.fill();
-    ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.85);
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Rotating twin-rail emitter
+    this.traceOctagon(ctx, 15);
+    ctx.fillStyle = PALETTE.wallSide;
+    ctx.fill();
+
+    // Rotating twin-rail crimson emitter
     ctx.rotate(rad);
-    ctx.strokeStyle = PALETTE.crimson;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(-4, -7);
-    ctx.lineTo(18, -5);
-    ctx.moveTo(-4, 7);
-    ctx.lineTo(18, 5);
-    ctx.stroke();
+    ctx.fillStyle = PALETTE.crimson;
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(-3, -8.5, 22, 5.5);
+    ctx.strokeRect(-3, -8.5, 22, 5.5);
+    ctx.fillRect(-3, 3, 22, 5.5);
+    ctx.strokeRect(-3, 3, 22, 5.5);
 
     ctx.fillStyle = PALETTE.white;
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
-
-    this.drawGlowOrb(bloomCtx, this.atlas.crimsonOrb, x, y, 36, 0.68);
   }
 
   private drawGhostDroneShape(
@@ -655,13 +986,14 @@ export class CanvasRenderer {
     y: number,
     angleDeg: number,
     wireframe: boolean,
-    colorHex: string = PALETTE.crimson,
+    bodyHex: string = PALETTE.blue,
+    outlineHex: string = PALETTE.blueOutline,
+    eyeHex: string = PALETTE.crimson,
   ): void {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate((angleDeg * Math.PI) / 180);
 
-    // Twin-wing angular security drone matching concept reference
     ctx.beginPath();
     ctx.moveTo(16, 0);
     ctx.lineTo(-4, -13);
@@ -672,51 +1004,104 @@ export class CanvasRenderer {
     ctx.closePath();
 
     if (wireframe) {
+      ctx.fillStyle = hexToRgba(bodyHex, 0.14);
+      ctx.fill();
       ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = hexToRgba(colorHex, 0.82);
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = outlineHex;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      ctx.fillStyle = hexToRgba(PALETTE.floor, 0.92);
+      ctx.fillStyle = bodyHex;
       ctx.fill();
-      ctx.strokeStyle = colorHex;
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = outlineHex;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // Glowing sensor eye
-      ctx.fillStyle = PALETTE.white;
+      // Hostile Signal Crimson forward sensor visor
+      ctx.fillStyle = eyeHex;
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(7, 0);
-      ctx.lineTo(-1, -4.5);
-      ctx.lineTo(-5, 0);
-      ctx.lineTo(-1, 4.5);
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-1, -5);
+      ctx.lineTo(-4.5, 0);
+      ctx.lineTo(-1, 5);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   }
 
-  private drawGhost(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    ghost: ActiveGhost,
-  ): void {
+  private drawGhost(ctx: CanvasRenderingContext2D, ghost: ActiveGhost): void {
     const { x, y } = ghost.pos;
-    this.drawGhostDroneShape(ctx, x, y, ghost.angleDeg, ghost.isWarmingUp);
+
+    if (!ghost.isWarmingUp) {
+      ctx.save();
+      ctx.translate(x + 4.5, y + 6.5);
+      ctx.rotate((ghost.angleDeg * Math.PI) / 180);
+      ctx.beginPath();
+      ctx.moveTo(16, 0);
+      ctx.lineTo(-4, -13);
+      ctx.lineTo(-14, -9);
+      ctx.lineTo(-9, 0);
+      ctx.lineTo(-14, 9);
+      ctx.lineTo(-4, 13);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.wallShadow;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (ghost.isDashing && !ghost.isWarmingUp) {
+      const dx = x - ghost.prevPos.x;
+      const dy = y - ghost.prevPos.y;
+      const len = Math.hypot(dx, dy);
+      const ux = len > 0.01 ? dx / len : Math.cos((ghost.angleDeg * Math.PI) / 180);
+      const uy = len > 0.01 ? dy / len : Math.sin((ghost.angleDeg * Math.PI) / 180);
+      for (let i = 3; i >= 1; i--) {
+        ctx.save();
+        ctx.globalAlpha = 0.42 - i * 0.1;
+        this.drawGhostDroneShape(
+          ctx,
+          x - ux * i * 12,
+          y - uy * i * 12,
+          ghost.angleDeg,
+          true,
+          PALETTE.blue,
+          PALETTE.blueOutline,
+        );
+        ctx.restore();
+      }
+    }
+
+    this.drawGhostDroneShape(
+      ctx,
+      x,
+      y,
+      ghost.angleDeg,
+      ghost.isWarmingUp,
+      PALETTE.blue,
+      PALETTE.blueOutline,
+      PALETTE.crimson,
+    );
 
     if (ghost.isWarmingUp) {
-      // Harmless warm-up countdown ring
       const frac = Math.max(0, Math.min(1, ghost.warmupRemainingS / GHOST_WARMUP_S));
       ctx.save();
-      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.65);
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.25);
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE.crimson;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
       ctx.stroke();
       ctx.restore();
-    } else {
-      this.drawGlowOrb(bloomCtx, this.atlas.crimsonOrb, x, y, 42, 0.72);
     }
   }
 
@@ -727,19 +1112,25 @@ export class CanvasRenderer {
   ): void {
     if (ghosts.length === 0) return;
     ctx.save();
-    ctx.font = `700 ${GHOST_PILL_FONT_PX}px ${MONO_FONT}`;
+    ctx.font = `800 ${GHOST_PILL_FONT_PX}px ${MONO_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const layouts = layoutGhostLabelPills(ghosts, playerPos, (text) => ctx.measureText(text).width);
     for (let i = 0; i < layouts.length; i++) {
       const pill = layouts[i]!;
       const ghost = ghosts[i]!;
-      ctx.fillStyle = hexToRgba(PALETTE.floor, 0.9);
+
+      // Hard-edge offset shadow
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(pill.x + 2, pill.y + 2, pill.w, pill.h);
+
+      ctx.fillStyle = PALETTE.paper;
       ctx.fillRect(pill.x, pill.y, pill.w, pill.h);
-      ctx.strokeStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.55 : 0.88);
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = ghost.isWarmingUp ? hexToRgba(PALETTE.crimson, 0.65) : PALETTE.crimson;
+      ctx.lineWidth = 2;
       ctx.strokeRect(pill.x, pill.y, pill.w, pill.h);
-      ctx.fillStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.82 : 1);
+
+      ctx.fillStyle = ghost.isWarmingUp ? hexToRgba(PALETTE.crimson, 0.85) : PALETTE.ink;
       ctx.fillText(pill.text, pill.x + pill.w / 2, pill.y + pill.h / 2 + 0.5);
     }
     ctx.restore();
@@ -747,126 +1138,260 @@ export class CanvasRenderer {
 
   private drawPlayer(
     ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
     pos: Vec2,
     angleDeg: number,
     caught: boolean,
+    isDashing: boolean,
+    dashDir: Vec2,
+    dashCooldownProgress: number,
+    lockOnProgress: number,
+    squash: { scaleX: number; scaleY: number; angleRad: number },
   ): void {
     const r = PLAYER_VISUAL_RADIUS;
-    const color = caught ? PALETTE.crimson : PALETTE.cyan;
+    const bodyColor = caught ? PALETTE.crimson : PALETTE.blue;
+    const outlineColor = caught ? PALETTE.ink : PALETTE.blueOutline;
 
+    // Immediate trailing dash afterimages aligned along dashDir
+    if (isDashing && !caught) {
+      const dashAng = Math.atan2(dashDir.y, dashDir.x);
+      for (let i = 3; i >= 1; i--) {
+        ctx.save();
+        ctx.globalAlpha = 0.44 - i * 0.1;
+        ctx.translate(pos.x - dashDir.x * i * 13, pos.y - dashDir.y * i * 13);
+        ctx.rotate(dashAng);
+        ctx.scale(1.36, 0.72);
+        ctx.rotate((angleDeg * Math.PI) / 180 - dashAng);
+        ctx.beginPath();
+        ctx.moveTo(r + 3, 0);
+        ctx.lineTo(0, -r * 0.85);
+        ctx.lineTo(-r + 2, 0);
+        ctx.lineTo(0, r * 0.85);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.blue;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.blueOutline;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Compact radial dash-ready indicator around the player
+    if (!caught) {
+      const charge = Math.max(0, Math.min(1, dashCooldownProgress));
+      const ringR = 25 + this.dashReadyPulse * 5;
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      if (charge < 1) {
+        ctx.strokeStyle = hexToRgba(PALETTE.blueOutline, 0.2);
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge);
+        ctx.stroke();
+      } else if (!isDashing) {
+        ctx.strokeStyle = hexToRgba(PALETTE.blue, 0.45 + this.dashReadyPulse * 0.5);
+        ctx.lineWidth = 2 + this.dashReadyPulse * 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Compact cardinal dash-ready ticks
+        ctx.strokeStyle = PALETTE.blueOutline;
+        ctx.lineWidth = 1.8;
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (ringR - 2.5), Math.sin(a) * (ringR - 2.5));
+          ctx.lineTo(Math.cos(a) * (ringR + 3), Math.sin(a) * (ringR + 3));
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 120ms Lock-On tightening crimson reticle around the player
+    if (lockOnProgress > 0 && !caught && !isDashing) {
+      const p = Math.max(0, Math.min(1, lockOnProgress));
+      const ringR = 46 - p * 24;
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.34 + p * 0.46);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE.crimson;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+      ctx.stroke();
+
+      // Tightening cardinal reticle crosshair ticks
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2 + p * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (ringR - 6), Math.sin(a) * (ringR - 6));
+        ctx.lineTo(Math.cos(a) * (ringR + 7), Math.sin(a) * (ringR + 7));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const useSquash = squash.scaleX !== 1 || squash.scaleY !== 1;
+    const facingRad = (angleDeg * Math.PI) / 180;
+
+    // Hard-edge ground contact shadow
     ctx.save();
-    ctx.translate(pos.x, pos.y);
-    ctx.rotate((angleDeg * Math.PI) / 180);
-
-    // 4-vertex glowing diamond + crisp nose pointer
+    ctx.translate(pos.x + 5, pos.y + 7);
+    if (useSquash) {
+      ctx.rotate(squash.angleRad);
+      ctx.scale(squash.scaleX, squash.scaleY);
+      ctx.rotate(facingRad - squash.angleRad);
+    } else {
+      ctx.rotate(facingRad);
+    }
     ctx.beginPath();
     ctx.moveTo(r + 3, 0);
     ctx.lineTo(0, -r * 0.85);
     ctx.lineTo(-r + 2, 0);
     ctx.lineTo(0, r * 0.85);
     ctx.closePath();
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.88);
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
-    // Inner bright core diamond
-    ctx.beginPath();
-    ctx.moveTo(r * 0.56, 0);
-    ctx.lineTo(0, -r * 0.45);
-    ctx.lineTo(-r * 0.45, 0);
-    ctx.lineTo(0, r * 0.45);
-    ctx.closePath();
-    ctx.fillStyle = hexToRgba(PALETTE.white, 0.92);
+    ctx.fillStyle = PALETTE.wallShadow;
     ctx.fill();
     ctx.restore();
 
-    this.drawGlowOrb(
-      bloomCtx,
-      caught ? this.atlas.crimsonOrb : this.atlas.cyanOrb,
-      pos.x,
-      pos.y,
-      46,
-      0.86,
-    );
+    // Main player diamond actor with velocity-aligned squash-and-stretch
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    if (useSquash) {
+      ctx.rotate(squash.angleRad);
+      ctx.scale(squash.scaleX, squash.scaleY);
+      ctx.rotate(facingRad - squash.angleRad);
+    } else {
+      ctx.rotate(facingRad);
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(r + 3, 0);
+    ctx.lineTo(0, -r * 0.85);
+    ctx.lineTo(-r + 2, 0);
+    ctx.lineTo(0, r * 0.85);
+    ctx.closePath();
+    ctx.fillStyle = isDashing ? PALETTE.white : bodyColor;
+    ctx.fill();
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = isDashing ? 3.2 : 2.8;
+    ctx.stroke();
+
+    // Inner bright crisp facet core
+    ctx.beginPath();
+    ctx.moveTo(r * 0.56, 0);
+    ctx.lineTo(0, -r * 0.45);
+    ctx.lineTo(-r * 0.42, 0);
+    ctx.lineTo(0, r * 0.45);
+    ctx.closePath();
+    ctx.fillStyle = isDashing ? PALETTE.blue : PALETTE.white;
+    ctx.fill();
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
   }
 
-  private drawRewindSequence(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    snapshot: EngineSnapshot,
-  ): void {
+  private drawRewindSequence(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
     const path = snapshot.rewindPath;
     if (path.length < 2) return;
 
     const progress = snapshot.phase === 'hitstop' ? 0 : snapshot.rewindProgress;
     const head = sampleRewindPath(path, progress);
 
-    // Unrewound segment (0 -> head): flashing white-hot cyan path
+    const tracePathSegment = (
+      startIdx: number,
+      endIdx: number,
+      includeHeadFirst: boolean,
+      includeHeadLast: boolean,
+    ): void => {
+      ctx.beginPath();
+      if (includeHeadFirst) {
+        ctx.moveTo(head.pos.x, head.pos.y);
+        for (let i = startIdx; i <= endIdx; i++) {
+          ctx.lineTo(path[i]![0], path[i]![1]);
+        }
+      } else {
+        ctx.moveTo(path[startIdx]![0], path[startIdx]![1]);
+        for (let i = startIdx + 1; i <= endIdx; i++) {
+          ctx.lineTo(path[i]![0], path[i]![1]);
+        }
+        if (includeHeadLast) {
+          ctx.lineTo(head.pos.x, head.pos.y);
+        }
+      }
+    };
+
+    // Subtle 3px RGB chromatic split trails around rewinding vector path
+    const channels: ReadonlyArray<{ dx: number; color: string; alpha: number }> = [
+      { dx: -CHROMA_SPLIT_PX, color: PALETTE.crimson, alpha: 0.45 },
+      { dx: 0, color: '#16A34A', alpha: 0.28 },
+      { dx: CHROMA_SPLIT_PX, color: PALETTE.blue, alpha: 0.45 },
+    ];
+
     if (head.headIndex >= 1) {
       ctx.save();
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(path[0]![0], path[0]![1]);
-      for (let i = 1; i <= head.headIndex; i++) {
-        ctx.lineTo(path[i]![0], path[i]![1]);
+      for (const ch of channels) {
+        ctx.save();
+        ctx.translate(ch.dx, 0);
+        tracePathSegment(0, head.headIndex, false, true);
+        ctx.strokeStyle = hexToRgba(ch.color, ch.alpha);
+        ctx.lineWidth = 7;
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.lineTo(head.pos.x, head.pos.y);
-
-      ctx.strokeStyle = hexToRgba(PALETTE.cyan, 0.85);
+      tracePathSegment(0, head.headIndex, false, true);
+      ctx.strokeStyle = PALETTE.blueOutline;
       ctx.lineWidth = 9;
       ctx.stroke();
-      ctx.strokeStyle = PALETTE.white;
-      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = PALETTE.blue;
+      ctx.lineWidth = 5;
       ctx.stroke();
       ctx.restore();
-
-      bloomCtx.save();
-      bloomCtx.lineJoin = 'round';
-      bloomCtx.beginPath();
-      bloomCtx.moveTo(path[0]![0], path[0]![1]);
-      for (let i = 1; i <= head.headIndex; i++) {
-        bloomCtx.lineTo(path[i]![0], path[i]![1]);
-      }
-      bloomCtx.lineTo(head.pos.x, head.pos.y);
-      bloomCtx.strokeStyle = hexToRgba(PALETTE.white, 0.72);
-      bloomCtx.lineWidth = 10;
-      bloomCtx.stroke();
-      bloomCtx.restore();
     }
 
-    // Rewound segment (head -> tail): morphed crimson GHOST trail
+    // Rewound segment morphed into crimson threat path
     if (head.headIndex < path.length - 1) {
       ctx.save();
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(head.pos.x, head.pos.y);
-      for (let i = head.headIndex + 1; i < path.length; i++) {
-        ctx.lineTo(path[i]![0], path[i]![1]);
+      ctx.lineCap = 'round';
+      for (const ch of channels) {
+        ctx.save();
+        ctx.translate(ch.dx, 0);
+        tracePathSegment(head.headIndex + 1, path.length - 1, true, false);
+        ctx.strokeStyle = hexToRgba(ch.color, ch.alpha * 0.85);
+        ctx.lineWidth = 5.5;
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.78);
-      ctx.lineWidth = 4;
+      tracePathSegment(head.headIndex + 1, path.length - 1, true, false);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+      ctx.strokeStyle = PALETTE.crimson;
+      ctx.lineWidth = 3.5;
       ctx.stroke();
       ctx.restore();
-
-      bloomCtx.save();
-      bloomCtx.beginPath();
-      bloomCtx.moveTo(head.pos.x, head.pos.y);
-      for (let i = head.headIndex + 1; i < path.length; i++) {
-        bloomCtx.lineTo(path[i]![0], path[i]![1]);
-      }
-      bloomCtx.strokeStyle = hexToRgba(PALETTE.crimson, 0.55);
-      bloomCtx.lineWidth = 8;
-      bloomCtx.stroke();
-      bloomCtx.restore();
     }
 
     // Animated <<< rewind chevrons marching along recorded path
     ctx.save();
-    ctx.fillStyle = PALETTE.white;
     ctx.font = `900 13px ${MONO_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -879,30 +1404,73 @@ export class CanvasRenderer {
       ctx.save();
       ctx.translate(a[0], a[1]);
       ctx.rotate(ang);
-      ctx.fillStyle = i <= head.headIndex ? hexToRgba(PALETTE.cyan, 0.95) : hexToRgba(PALETTE.crimson, 0.92);
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText('>>>', 1, 1);
+      ctx.fillStyle = i <= head.headIndex ? PALETTE.blue : PALETTE.crimson;
       ctx.fillText('>>>', 0, 0);
       ctx.restore();
     }
     ctx.restore();
 
-    // Morphing head drone + white/crimson flare
-    this.drawGhostDroneShape(ctx, head.pos.x, head.pos.y, head.angleDeg + 180, false, PALETTE.crimson);
-    this.drawGlowOrb(bloomCtx, this.atlas.whiteFlash, head.pos.x, head.pos.y, 44, 0.8);
-    this.drawGlowOrb(bloomCtx, this.atlas.crimsonOrb, head.pos.x, head.pos.y, 68, 0.82);
-
+    // 3px RGB chromatic split around morphing rewind head drone
     ctx.save();
-    ctx.fillStyle = PALETTE.crimson;
-    ctx.font = `800 12px ${MONO_FONT}`;
+    ctx.globalAlpha = 0.42;
+    this.drawGhostDroneShape(
+      ctx,
+      head.pos.x - CHROMA_SPLIT_PX,
+      head.pos.y,
+      head.angleDeg + 180,
+      false,
+      PALETTE.crimson,
+      PALETTE.crimson,
+      PALETTE.white,
+    );
+    this.drawGhostDroneShape(
+      ctx,
+      head.pos.x + CHROMA_SPLIT_PX,
+      head.pos.y,
+      head.angleDeg + 180,
+      false,
+      PALETTE.blue,
+      PALETTE.blue,
+      PALETTE.white,
+    );
+    ctx.restore();
+
+    this.drawGhostDroneShape(
+      ctx,
+      head.pos.x,
+      head.pos.y,
+      head.angleDeg + 180,
+      false,
+      PALETTE.blue,
+      PALETTE.blueOutline,
+      PALETTE.crimson,
+    );
+
+    // Brutalist Swiss rewind badge above scrubbing head
+    const tag = `GHOST 0${snapshot.round} // REWIND`;
+    ctx.save();
+    ctx.font = `900 12px ${MONO_FONT}`;
+    const tw = ctx.measureText(tag).width + 16;
+    const th = 22;
+    const tx = Math.max(8, Math.min(WORLD_WIDTH - tw - 8, head.pos.x - tw / 2));
+    const ty = Math.max(8, head.pos.y - 42);
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(tx + 2, ty + 2, tw, th);
+    ctx.fillStyle = PALETTE.paper;
+    ctx.fillRect(tx, ty, tw, th);
+    ctx.strokeStyle = PALETTE.crimson;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(tx, ty, tw, th);
+    ctx.fillStyle = PALETTE.ink;
     ctx.textAlign = 'center';
-    ctx.fillText(`GHOST 0${snapshot.round} // REWIND`, head.pos.x, head.pos.y - 26);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tag, tx + tw / 2, ty + th / 2 + 0.5);
     ctx.restore();
   }
 
-  private drawDetonationCascade(
-    ctx: CanvasRenderingContext2D,
-    bloomCtx: CanvasRenderingContext2D,
-    snapshot: EngineSnapshot,
-  ): void {
+  private drawDetonationCascade(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
     const p = snapshot.detonationProgress;
     const center = snapshot.arena.turretOrigin;
 
@@ -910,25 +1478,24 @@ export class CanvasRenderer {
     for (let ring = 0; ring < 3; ring++) {
       const phase = (p * 2.5 + ring * 0.33) % 1;
       const radius = 30 + phase * 620;
-      const alpha = (1 - phase) * 0.65;
-      ctx.strokeStyle = hexToRgba(PALETTE.gold, alpha);
-      ctx.lineWidth = 4 - phase * 2.5;
+      const alpha = (1 - phase) * 0.85;
+      ctx.strokeStyle = hexToRgba(PALETTE.ink, alpha * 0.35);
+      ctx.lineWidth = 6 - phase * 3;
       ctx.beginPath();
       ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
       ctx.stroke();
 
-      bloomCtx.strokeStyle = hexToRgba(PALETTE.gold, alpha * 0.7);
-      bloomCtx.lineWidth = 6;
-      bloomCtx.beginPath();
-      bloomCtx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-      bloomCtx.stroke();
+      ctx.strokeStyle = hexToRgba(PALETTE.gold, alpha);
+      ctx.lineWidth = 3.2 - phase * 1.5;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
-    // Converging gold energy arcs from uncollected shards into center
     for (const item of snapshot.collectibles) {
       if (item.kind !== 'shard' || item.collected) continue;
-      ctx.strokeStyle = hexToRgba(PALETTE.gold, 0.6);
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 2.4;
       ctx.setLineDash([8, 6]);
       ctx.beginPath();
       ctx.moveTo(item.pos.x, item.pos.y);
@@ -937,61 +1504,48 @@ export class CanvasRenderer {
     }
     ctx.setLineDash([]);
     ctx.restore();
-
-    this.drawGlowOrb(bloomCtx, this.atlas.goldOrb, center.x, center.y, 180 + p * 120, 0.55);
   }
 
   private drawTopHud(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
-    // Sleek obsidian header bar matching reference framing
     ctx.save();
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.92);
+    ctx.fillStyle = PALETTE.paper;
     ctx.fillRect(0, 0, WORLD_WIDTH, 78);
-    ctx.strokeStyle = hexToRgba(PALETTE.grid, 0.95);
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, 78);
     ctx.lineTo(WORLD_WIDTH, 78);
     ctx.stroke();
 
-    // Left: Title & Round
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = PALETTE.cyan;
+    ctx.fillStyle = PALETTE.ink;
     ctx.font = `900 24px ${MONO_FONT}`;
     ctx.fillText('MIRROR BREACH', 26, 30);
-    ctx.fillStyle = hexToRgba(PALETTE.white, 0.75);
+    ctx.fillStyle = hexToRgba(PALETTE.ink, 0.72);
     ctx.font = `700 13px ${MONO_FONT}`;
-    ctx.fillText(`ROUND ${snapshot.round}/${TOTAL_ROUNDS}  •  SEED ${snapshot.seedKey}`, 26, 56);
+    ctx.fillText(`ROUND ${snapshot.round}/${TOTAL_ROUNDS}  ·  SEED ${snapshot.seedKey}`, 26, 56);
 
-    // Center: Chamfered timer pod
     const podW = 240;
     const podX = (WORLD_WIDTH - podW) / 2;
     const urgent = snapshot.roundTimeRemainingS <= 4.0 && snapshot.phase === 'playing';
-    const timerColor = urgent ? PALETTE.crimson : PALETTE.cyan;
-
-    ctx.beginPath();
-    ctx.moveTo(podX, 12);
-    ctx.lineTo(podX + podW, 12);
-    ctx.lineTo(podX + podW - 18, 66);
-    ctx.lineTo(podX + 18, 66);
-    ctx.closePath();
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.95);
-    ctx.fill();
-    ctx.strokeStyle = hexToRgba(timerColor, 0.88);
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(podX + 3, 15, podW, 54);
+    ctx.fillStyle = urgent ? PALETTE.crimson : PALETTE.floor;
+    ctx.fillRect(podX, 12, podW, 54);
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(podX, 12, podW, 54);
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = timerColor;
+    ctx.fillStyle = urgent ? PALETTE.white : PALETTE.ink;
     ctx.font = `900 34px ${MONO_FONT}`;
-    ctx.fillText(formatRoundTimer(snapshot.roundTimeRemainingS), WORLD_WIDTH / 2, 41);
+    ctx.fillText(formatRoundTimer(snapshot.roundTimeRemainingS), WORLD_WIDTH / 2, 40);
 
-    // Right: Banked Score + spring-popping Combo badge
     ctx.textAlign = 'right';
-    ctx.fillStyle = hexToRgba(PALETTE.gold, 0.82);
-    ctx.font = `700 11px ${MONO_FONT}`;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = `800 11px ${MONO_FONT}`;
     ctx.fillText('SCORE', WORLD_WIDTH - 122, 22);
-    ctx.fillStyle = PALETTE.gold;
     ctx.font = `900 30px ${MONO_FONT}`;
     ctx.fillText(snapshot.bankedScore.toLocaleString('en-US'), WORLD_WIDTH - 122, 49);
 
@@ -999,13 +1553,15 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(WORLD_WIDTH - 64, 40);
     ctx.scale(badgeScale, badgeScale);
-    ctx.fillStyle = hexToRgba(PALETTE.gold, 0.18);
-    ctx.strokeStyle = PALETTE.gold;
-    ctx.lineWidth = 2;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(-35, -19, 76, 44);
+    ctx.fillStyle = PALETTE.gold;
     ctx.fillRect(-38, -22, 76, 44);
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2;
     ctx.strokeRect(-38, -22, 76, 44);
     ctx.textAlign = 'center';
-    ctx.fillStyle = PALETTE.gold;
+    ctx.fillStyle = PALETTE.ink;
     ctx.font = `900 24px ${MONO_FONT}`;
     ctx.fillText(`x${snapshot.comboMult}`, 0, 2);
     ctx.restore();
@@ -1019,20 +1575,40 @@ export class CanvasRenderer {
       (snapshot.phase === 'playing' || snapshot.phase === 'detonating' || snapshot.phase === 'rewinding');
 
     if (showBanner && snapshot.bannerText) {
-      this.drawTacticalBanner(ctx, snapshot.bannerText, 126, snapshot.phase === 'detonating' ? PALETTE.gold : PALETTE.cyan);
+      this.drawTacticalBanner(
+        ctx,
+        snapshot.bannerText,
+        126,
+        snapshot.phase === 'detonating' ? PALETTE.gold : PALETTE.blue,
+      );
     } else if (snapshot.phase === 'rewinding') {
       if (snapshot.round >= TOTAL_ROUNDS) {
         this.drawTacticalBanner(ctx, 'REWINDING — PREPARING FINAL TALLY', 126, PALETTE.gold);
       } else {
         const nextRound = snapshot.round + 1;
-        this.drawTacticalBanner(ctx, `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`, 126, PALETTE.cyan);
+        this.drawTacticalBanner(
+          ctx,
+          `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`,
+          126,
+          PALETTE.blue,
+        );
       }
     }
 
     if (snapshot.isAttract) {
-      this.drawStatusPill(ctx, 'ATTRACT MODE — PRESS ANY KEY TO BREACH', WORLD_HEIGHT - 44, PALETTE.cyan);
+      this.drawStatusPill(
+        ctx,
+        'WASD/ARROWS MOVE · SPACE/SHIFT DASH · R RESET · M AUDIO',
+        WORLD_HEIGHT - 44,
+        PALETTE.blue,
+      );
     } else if (snapshot.phase === 'caught') {
-      this.drawTacticalBanner(ctx, snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`, WORLD_HEIGHT / 2 - 20, PALETTE.crimson);
+      this.drawTacticalBanner(
+        ctx,
+        snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`,
+        WORLD_HEIGHT / 2 - 20,
+        PALETTE.crimson,
+      );
       this.drawStatusPill(
         ctx,
         `BANKED ${snapshot.bankedScore.toLocaleString('en-US')} PTS — PRESS R TO RETRY`,
@@ -1046,7 +1622,7 @@ export class CanvasRenderer {
         WORLD_HEIGHT / 2 - 20,
         PALETTE.gold,
       );
-      this.drawStatusPill(ctx, 'PRESS R TO RUN AGAIN', WORLD_HEIGHT / 2 + 44, PALETTE.cyan);
+      this.drawStatusPill(ctx, 'PRESS R TO RUN AGAIN', WORLD_HEIGHT / 2 + 44, PALETTE.blue);
     }
   }
 
@@ -1057,34 +1633,27 @@ export class CanvasRenderer {
     accentHex: string,
   ): void {
     ctx.save();
-    ctx.font = `900 26px ${MONO_FONT}`;
+    ctx.font = `900 24px ${MONO_FONT}`;
     const textW = ctx.measureText(text).width;
-    const w = Math.min(WORLD_WIDTH - 120, Math.max(460, textW + 76));
-    const h = 54;
+    const w = Math.min(WORLD_WIDTH - 120, Math.max(460, textW + 64));
+    const h = 52;
     const x = (WORLD_WIDTH - w) / 2;
     const y = centerY - h / 2;
-    const cut = 12;
 
-    ctx.beginPath();
-    ctx.moveTo(x + cut, y);
-    ctx.lineTo(x + w - cut, y);
-    ctx.lineTo(x + w, y + cut);
-    ctx.lineTo(x + w, y + h - cut);
-    ctx.lineTo(x + w - cut, y + h);
-    ctx.lineTo(x + cut, y + h);
-    ctx.lineTo(x, y + h - cut);
-    ctx.lineTo(x, y + cut);
-    ctx.closePath();
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.92);
-    ctx.fill();
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(x + 4, y + 4, w, h);
+    ctx.fillStyle = PALETTE.paper;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(x, y, 8, h);
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = PALETTE.white;
-    ctx.fillText(text, WORLD_WIDTH / 2, centerY + 1);
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillText(text, WORLD_WIDTH / 2 + 2, centerY + 1);
     ctx.restore();
   }
 
@@ -1095,20 +1664,22 @@ export class CanvasRenderer {
     accentHex: string,
   ): void {
     ctx.save();
-    ctx.font = `800 16px ${MONO_FONT}`;
-    const w = ctx.measureText(text).width + 44;
+    ctx.font = `800 15px ${MONO_FONT}`;
+    const w = ctx.measureText(text).width + 40;
     const h = 36;
     const x = (WORLD_WIDTH - w) / 2;
     const y = centerY - h / 2;
-    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.9);
-    ctx.strokeStyle = hexToRgba(accentHex, 0.85);
-    ctx.lineWidth = 1.8;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(x + 3, y + 3, w, h);
+    ctx.fillStyle = accentHex;
     ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = accentHex;
+    ctx.fillStyle = accentHex === PALETTE.crimson ? PALETTE.white : PALETTE.ink;
     ctx.fillText(text, WORLD_WIDTH / 2, centerY + 1);
     ctx.restore();
   }

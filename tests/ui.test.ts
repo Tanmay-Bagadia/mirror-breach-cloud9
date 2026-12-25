@@ -6,6 +6,7 @@ import {
   cleanInitialsInput,
   computeProjectedRank,
   computeRankDeltaText,
+  EMPTY_LEADERBOARD_TEXT,
   formatRunStoryGrid,
   insertLeaderboardEntry,
   LEADERBOARD_LIMIT,
@@ -16,8 +17,6 @@ import {
   resolveShareBaseUrl,
   sanitizeInitials,
   saveLeaderboard,
-  SEED_DEMO_LEADERBOARD,
-  seedDefaultBoard,
   type LeaderboardEntry,
   type StorageLike,
 } from '../src/ui/leaderboard';
@@ -45,15 +44,29 @@ function assertFinderPattern(matrix: readonly (readonly boolean[])[], top: numbe
   }
 }
 
+function makeFixtureBoard(seedKey: string): LeaderboardEntry[] {
+  return [
+    { initials: 'AAA', score: 14200, fullBreach: true, roundsCleared: 4, grazes: 6, totalTimeS: 28.4, seedKey, timestamp: 1 },
+    { initials: 'BBB', score: 11850, fullBreach: true, roundsCleared: 4, grazes: 4, totalTimeS: 33.9, seedKey, timestamp: 2 },
+    { initials: 'CCC', score: 9420, fullBreach: true, roundsCleared: 4, grazes: 2, totalTimeS: 39.2, seedKey, timestamp: 3 },
+    { initials: 'DDD', score: 6840, fullBreach: false, roundsCleared: 3, grazes: 3, totalTimeS: 34.7, seedKey, timestamp: 4 },
+    { initials: 'EEE', score: 4320, fullBreach: false, roundsCleared: 2, grazes: 1, totalTimeS: 22.1, seedKey, timestamp: 5 },
+  ];
+}
+
 describe('booth leaderboard & share helpers', () => {
-  it('pre-seeds 5 sorted realistic booth scores per hourly seed and persists per seed', () => {
+  it('starts every hourly vault empty with zero hardcoded filler rows and persists per seed', () => {
     const storage = new MemoryStorage();
     const seedA = loadLeaderboard('2026-12-25-09', storage);
-    expect(seedA).toHaveLength(LEADERBOARD_LIMIT);
-    expect(seedA.map((e) => e.score)).toEqual(SEED_DEMO_LEADERBOARD.map((e) => e.score));
-    for (let i = 1; i < seedA.length; i++) {
-      expect(seedA[i - 1]!.score).toBeGreaterThanOrEqual(seedA[i]!.score);
-    }
+    expect(seedA).toEqual([]);
+    expect(loadLeaderboard('2026-12-25-09', null)).toEqual([]);
+
+    // First completed run automatically qualifies for #1 on an empty board.
+    expect(qualifiesForTop5(1, seedA)).toBe(true);
+    expect(computeProjectedRank(1, seedA)).toBe(1);
+    expect(computeRankDeltaText(1, seedA)).toBe('NEW #1 BOOTH RECORD!');
+    expect(computeRankDeltaText(0, seedA)).toBe(EMPTY_LEADERBOARD_TEXT);
+    expect(qualifiesForTop5(0, seedA)).toBe(false);
 
     const custom: LeaderboardEntry = {
       initials: sanitizeInitials('a9!z'),
@@ -67,17 +80,17 @@ describe('booth leaderboard & share helpers', () => {
     };
     expect(custom.initials).toBe('A9Z');
     const updated = insertLeaderboardEntry(seedA, custom);
-    expect(updated).toHaveLength(LEADERBOARD_LIMIT);
+    expect(updated).toHaveLength(1);
     expect(updated[0]?.initials).toBe('A9Z');
     saveLeaderboard('2026-12-25-09', updated, storage);
 
     expect(loadLeaderboard('2026-12-25-09', storage)[0]?.score).toBe(15500);
-    // Different hourly seed remains untouched.
-    expect(loadLeaderboard('2026-12-25-10', storage)[0]?.score).toBe(SEED_DEMO_LEADERBOARD[0]!.score);
+    // Different hourly seed remains completely empty.
+    expect(loadLeaderboard('2026-12-25-10', storage)).toEqual([]);
   });
 
   it('computes rank delta strings and top-5 qualification accurately', () => {
-    const board = SEED_DEMO_LEADERBOARD;
+    const board = makeFixtureBoard('2026-12-25-09');
     expect(computeRankDeltaText(15000, board)).toBe('NEW #1 BOOTH RECORD!');
     expect(computeProjectedRank(15000, board)).toBe(1);
     expect(computeRankDeltaText(9000, board)).toBe('Only 420 pts behind #3!');
@@ -90,7 +103,7 @@ describe('booth leaderboard & share helpers', () => {
     expect(qualifiesForTop5(0, board)).toBe(false);
 
     // Complete-entry tiebreak parity across preview, qualification, delta, and insertion.
-    const seeded = seedDefaultBoard('2026-12-25-09');
+    const seeded = makeFixtureBoard('2026-12-25-09');
     const fifth = seeded[4]!;
     const cases: Array<{ label: string; entry: LeaderboardEntry; expectIn: boolean; expectRank: number }> = [
       {
@@ -140,33 +153,33 @@ describe('booth leaderboard & share helpers', () => {
     }
   });
 
-  it('validates stored rows per seed, avoids duplicate demo fillers, and reports save success', () => {
+  it('validates stored rows per seed without padding demo fillers and reports save success', () => {
     const seedA = '2026-12-25-09';
     const seedB = '2026-12-25-10';
+    const fixture = makeFixtureBoard(seedA);
     const store = new MemoryStorage();
 
-    // Foreign seed + invalid roundsCleared/initials/types are rejected completely.
+    // Foreign seed + invalid roundsCleared/initials/types are rejected completely -> empty vault.
     store.setItem(
       `mirror-breach:lb:${seedA}`,
       JSON.stringify([
-        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedB, roundsCleared: 77 },
-        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, initials: 'a!' },
-        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, totalTimeS: -2 },
-        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, grazes: 1.5 },
+        { ...fixture[0]!, seedKey: seedB, roundsCleared: 77 },
+        { ...fixture[0]!, seedKey: seedA, initials: 'a!' },
+        { ...fixture[0]!, seedKey: seedA, totalTimeS: -2 },
+        { ...fixture[0]!, seedKey: seedA, grazes: 1.5 },
       ]),
     );
-    const cleaned = loadLeaderboard(seedA, store);
-    expect(cleaned).toEqual(seedDefaultBoard(seedA));
+    expect(loadLeaderboard(seedA, store)).toEqual([]);
 
-    // Partial board containing first 4 demo rows fills only the single absent demo row (NRD).
-    store.setItem(`mirror-breach:lb:${seedA}`, JSON.stringify(seedDefaultBoard(seedA).slice(0, 4)));
-    const filled = loadLeaderboard(seedA, store);
-    expect(filled).toHaveLength(LEADERBOARD_LIMIT);
-    expect(filled.map((e) => e.initials)).toEqual(['C9X', 'BLZ', 'VEX', 'KAI', 'NRD']);
+    // Partial board keeps only stored real entries (no filler padding).
+    store.setItem(`mirror-breach:lb:${seedA}`, JSON.stringify(fixture.slice(0, 2)));
+    const partial = loadLeaderboard(seedA, store);
+    expect(partial).toHaveLength(2);
+    expect(partial.map((e) => e.initials)).toEqual(['AAA', 'BBB']);
 
-    // Malformed JSON and throwing reads safely fall back to defaults.
+    // Malformed JSON and throwing reads safely fall back to empty array.
     store.setItem(`mirror-breach:lb:${seedA}`, '{not-json');
-    expect(loadLeaderboard(seedA, store)).toEqual(seedDefaultBoard(seedA));
+    expect(loadLeaderboard(seedA, store)).toEqual([]);
     const deniedStorage: StorageLike = {
       getItem: () => {
         throw new Error('denied');
@@ -175,12 +188,13 @@ describe('booth leaderboard & share helpers', () => {
         throw new Error('quota');
       },
     };
-    expect(loadLeaderboard(seedA, deniedStorage)).toEqual(seedDefaultBoard(seedA));
-    expect(saveLeaderboard(seedA, filled, deniedStorage)).toBe(false);
+    expect(loadLeaderboard(seedA, deniedStorage)).toEqual([]);
+    expect(saveLeaderboard(seedA, fixture, deniedStorage)).toBe(false);
 
-    // Valid write returns true and reloads cleanly.
-    expect(saveLeaderboard(seedA, filled, store)).toBe(true);
-    expect(loadLeaderboard(seedA, store).map((e) => e.initials)).toEqual(['C9X', 'BLZ', 'VEX', 'KAI', 'NRD']);
+    // Valid write returns true and reloads cleanly capped to LEADERBOARD_LIMIT.
+    expect(saveLeaderboard(seedA, fixture, store)).toBe(true);
+    expect(loadLeaderboard(seedA, store)).toHaveLength(LEADERBOARD_LIMIT);
+    expect(loadLeaderboard(seedA, store).map((e) => e.initials)).toEqual(['AAA', 'BBB', 'CCC', 'DDD', 'EEE']);
     expect(parseExactInitials('')).toBeNull();
     expect(parseExactInitials('!')).toBeNull();
     expect(parseExactInitials('A')).toBeNull();
@@ -210,7 +224,7 @@ describe('booth leaderboard & share helpers', () => {
     expect(lines[4]).toContain('⬛');
 
     const fullGrid = formatRunStoryGrid(
-      [...history.slice(0, 2), { round: 3, cleared: true, secondsRemaining: 4.0, grazes: 2, shardsCollected: 1, bankedScore: 2600 }, { round: 4, cleared: true, secondsRemaining: 3.2, grazes: 1, shardsCollected: 2, bankedScore: 3400 }],
+      [...history.slice(0, 2), { round: 3, cleared: true, secondsRemaining: 4.0, grazes: 2, shardsCollected: 1, bankedScore: 2600 }, { round: 4, cleared: true, secondsRemaining: 3.2, grazes: 1, shardsCollected: 3, bankedScore: 3400 }],
       '2026-12-25-09',
       22000,
       36.3,
@@ -218,6 +232,7 @@ describe('booth leaderboard & share helpers', () => {
     );
     expect(fullGrid.split('\n')).toHaveLength(5);
     expect(fullGrid).toContain('BREACH x2');
+    expect(fullGrid).toContain('◆◆◆');
 
     const url = buildResultShareUrl('https://mirror-breach.pages.dev/play?old=1#hash', {
       initials: 'C9X',
@@ -773,6 +788,11 @@ function makeSnapshot(overrides: Partial<EngineSnapshot>): EngineSnapshot {
     rewindProgress: 0,
     rewindPath: [],
     detonationProgress: 0,
+    isDashing: false,
+    dashDir: { x: 1, y: 0 },
+    dashCooldownRemainingS: 0,
+    dashCooldownProgress: 1,
+    lockOnProgress: 0,
     bannerText: null,
     history: [{ round: 1, cleared: true, secondsRemaining: 10, grazes: 1, shardsCollected: 0, bankedScore: 15000 }],
     events: [],
@@ -856,7 +876,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
           updates += 1;
         },
       });
-      const board = seedDefaultBoard('2026-12-25-09');
+      const board = makeFixtureBoard('2026-12-25-09');
       const input = dom.byClass.get('.proof-initials-input')!;
       const saveBtn = dom.byClass.get('.proof-save-btn')!;
       const note = dom.byClass.get('.proof-saved-note')!;
@@ -959,6 +979,38 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       hud.update(makeSnapshot({ phase: 'rewinding', round: 4 }), board, false);
       expect(bannerEl.textContent).toBe('REWINDING — PREPARING FINAL TALLY');
       expect(bannerEl.dataset.accent).toBe('gold');
+
+      // Empty vault state in HUD & ProofCard shows UNCLAIMED / CLAIM #1 copy and tracks live score.
+      const paceTitle = dom.byClass.get('.hud-pace-title')!;
+      const paceFill = dom.byClass.get('.hud-pace-fill')!;
+      const paceLabel = dom.byClass.get('.hud-pace-label')!;
+      const attractList = dom.byClass.get('.attract-list')!;
+      hud.update(makeSnapshot({ isAttract: true, phase: 'attract', bankedScore: 0 }), [], false);
+      expect(paceTitle.textContent).toBe('VAULT RECORD: UNCLAIMED');
+      expect(paceFill.style.width).toBe('0.0%');
+      expect(paceFill.dataset.leading).toBe('false');
+      expect(attractList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
+
+      hud.update(makeSnapshot({ phase: 'playing', bankedScore: 2400 }), [], false);
+      expect(paceTitle.textContent).toBe('VAULT RECORD: UNCLAIMED');
+      expect(paceFill.style.width).toBe('100.0%');
+      expect(paceFill.dataset.leading).toBe('true');
+      expect(paceLabel.textContent).toContain('2,400');
+
+      const proofBoardList = dom.byClass.get('.proof-board-list')!;
+      const initialsLabel = dom.byClass.get('.proof-initials-label')!;
+      card.show(makeSnapshot({ phase: 'summary', bankedScore: 500 }), []);
+      expect(proofBoardList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
+      expect(initialsLabel.textContent).toContain('RANK #1');
+
+      // Dash cooldown gauge reflects active dash and cooldown charge progress.
+      const dashFill = dom.byClass.get('.hud-dash-fill')!;
+      hud.update(makeSnapshot({ phase: 'playing', dashCooldownProgress: 0.4, isDashing: false }), board, false);
+      expect(dashFill.style.width).toBe('40.0%');
+      expect(dashFill.dataset.ready).toBe('false');
+      hud.update(makeSnapshot({ phase: 'playing', dashCooldownProgress: 1, isDashing: true }), board, false);
+      expect(dashFill.style.width).toBe('100.0%');
+      expect(dashFill.dataset.dashing).toBe('true');
     } finally {
       (globalThis as { document?: unknown }).document = prevDoc;
       (globalThis as { localStorage?: unknown }).localStorage = prevStorage;

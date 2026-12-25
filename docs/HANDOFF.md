@@ -1,37 +1,32 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** P0 + P1 Polish complete (`docs/POLISH_PLAN.md` items 1–19; README #20 & manual showcase story #21 deferred to final submission pass)
-- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 12 files / 109 tests PASS | `vite build` PASS (`base: './'`)
-- **Next Entry Point:** Final Junie Lite verification + README/AI showcase curation (#20–#21) + Cloudflare Pages / Vercel deployment.
+- **Last Completed Milestone:** Visual-Overhaul (Daylight Architectural Blueprint Canvas 2D + Game Feel + Swiss Brutalist HUD/Proof Card)
+- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 12 files / 119 tests PASS | `vite build` PASS (`base: './'`)
+- **Next Entry Point:** Browser smoke check at 1280×720 / 1920×1080 + README/AI showcase curation (#20–#21) + deployment.
 
-## Completed Milestones (M1–M5 + P0 + P1 Polish)
-- **M1–M5:** Core headless `120Hz` engine (`src/engine/`), zero-`shadowBlur` Canvas 2D renderer + `0.5x` bloom (`src/render/`), voice-capped pentatonic Web Audio (`src/audio/synth.ts`), `13vh` booth HUD + Proof Card + zero-dep ISO QR (`src/ui/`).
-- **P0 Polish (1–8 resolved):**
-  - Read-only shared result view (#1), monotonic `InactivityTracker` (#2), `EngineSnapshot.isAttract` ownership (#3), hourly seed rollover (#4), ISO QR Rule 3 penalty (#5), engine `renderAlpha` (#6), `60s` wall-clock cap (#7), lethal-edge epsilon (#8).
-- **P1 Polish (9–19 resolved; #20–#21 deferred):**
-  - **#9 Attract Recovery:** Once-per-leg `planDemoWaypoints` fallback after attract failure (no diagonal corner cutting) + lethal-cone lookahead hold (`src/engine/simulation.ts`); all 24 hourly seeds `2026-12-25-00..-23` reach clear, rewind, and `ghost_live` within 30s.
-  - **#10 First-Time Cues:** Single persistent attract instruction (`WASD / arrows · take the large gold core → exit · avoid red`), `KEYBOARD REQUIRED` CTA badge, active `R RESET` hint, `CORE` canvas label, objective switch `GOLD CORE → EXIT`.
-  - **#11 Tie-Break Parity:** Unified `compareLeaderboardEntries` across preview, qualification, delta, and insertion with preserved preview timestamp (`src/ui/leaderboard.ts`, `src/ui/proofCard.ts`).
-  - **#12 Storage Validation:** Strict per-seed/range/integer/type check, absent-only demo fillers (no duplicates), `saveLeaderboard()` boolean result with `"Session only."` fallback feedback.
-  - **#13 Initials Gate:** Exact 3-char `parseExactInitials` on Enter & SAVE click, inline warning with retained focus, `Escape` blurs without saving.
-  - **#14 Audio Reset Cancel:** Tracked active/future nodes stopped at `currentTime` on `resetRunState()` with once-only cleanup; context and mute preserved (`src/audio/synth.ts`).
-  - **#15 Failure & R4 Copy:** Proof card shows engine `bannerText` (`TIME EXPIRED` / `TIME CAP` / `CAUGHT`), `completeRound()` clears stale banner, R4 rewind announces `PREPARING FINAL TALLY`.
-  - **#16 Reserved Banner Strip:** `.hud-banner` moved into fixed-height `.hud-banner-slot` inside `#hud-root` above `<main id="game-stage">`; arena top rim aligned to `pad = 18` (`src/render/sprites.ts`, `src/styles.css`).
-  - **#17 Ghost Name Pills:** Pure `layoutGhostLabelPills` (`src/render/effects.ts`) clamps, flips above near bottom, switches to compact `G01` when crowded (`16px` mono), separates pills from each other and player.
-  - **#18 Stable QR Resolution:** `drawQrToCanvas` sizes integer modules from fixed `DEFAULT_QR_TARGET_PX = 212`, aligns CSS size, and clears/hides before encoding & on error/unavailable context (`src/ui/qr.ts`).
-  - **#19 Relative Base:** Added `vite.config.ts` with `base: './'`; `dist/index.html` emits `./assets/...`.
+## Completed Milestones (M1–M5 + P0/P1 + Gameplay Upgrade + Visual-Overhaul)
+- **M1–M5:** Headless `120Hz` engine (`src/engine/`), zero-`shadowBlur` Canvas 2D renderer (`src/render/`), voice-capped pentatonic Web Audio (`src/audio/synth.ts`), `12vh` booth HUD + Proof Card + zero-dep ISO QR (`src/ui/`).
+- **P0 + P1 Polish (1–19 resolved; #20–#21 deferred):**
+  - Read-only shared view, monotonic inactivity, `isAttract`, hourly rollover, ISO QR Rule 3, `renderAlpha`, `60s` cap, attract recovery across 24 seeds, first-time cues, tie-break parity, storage validation, initials gate, audio reset cancel, reserved banner strip, ghost name pills, stable QR resolution, `base: './'`.
+- **Gameplay Upgrade (5/5 complete):**
+  - Empty vaults (`VAULT RECORD: UNCLAIMED`), Phase Dash (`Space`/`Shift`, `dashFrames` ghost replay, `PHASE GRAZE`), `120ms` lock-on grace + `CLOSE CALL`, `3` deterministic Risk Shards/round, 4-round escalating Web Audio.
+- **Visual-Overhaul (Daylight Architectural Blueprint):**
+  - **Surface & 2.5D Architecture (`src/render/sprites.ts`, `palette.ts`):** Matte alabaster `#EFECE6`, startup-baked `128x128` deterministic grain `CanvasPattern`, `#DDD7CC` drafting grid, 2.5D extruded charcoal blocks (`#181B22`/`#2A2F3A`/`#14171D`, `1.045x` outward projection from center), unified hard-edge cast shadows (`rgba(24, 27, 34, 0.16)`).
+  - **Actors, Cones & Pickups (`src/render/renderer.ts`):** Cloud9 Blue `#009EE2` player & ghost trails with `#0A2538` outlines, dash squash-stretch & afterimages, radial dash-ready ring; Signal Crimson `#E62626` cones with startup-baked animated 45° diagonal hazard-hatch `CanvasPattern`; Matte Gold `#D99200` rotating octagon Core vs. diamond Risk Shards; `120ms` tightening crimson reticle + screen-edge vignette.
+  - **Game Feel & Rewind (`src/render/effects.ts`, `renderer.ts`, `main.ts`):** Tiered `small`/`medium`/`large` feedback, summed-sine `trauma²` shake & shared-deadline `45ms` `HitStopController` decaying on `unscaledDt`, `easeOutBack` world-space popups (`PHASE GRAZE`, `CLOSE CALL +500`, `SHARD +300`), Chronos Rewind horizontal scanline slice-offsets + `3px` RGB chromatic split.
+  - **Swiss Brutalist UI (`src/ui/hud.ts`, `proofCard.ts`, `qr.ts`, `styles.css`, `index.html`):** `#F7F4EE` cards, `#14171D` ink, `2px` solid borders, `#009EE2` CTAs, `#E62626` danger accents, `#FFFFFF`/`#14171D` QR block, `WASD/ARROWS MOVE · SPACE/SHIFT DASH · R RESET · M AUDIO` hint.
 
-## Passing Test Suites (`tests/` — 12 files / 109 tests)
-- Engine: `seed.test.ts` (8), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (11), `ghost.test.ts` (5), `simulation.test.ts` (37).
-- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (8), `render-invariants.test.ts` (5, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (11), `ui.test.ts` (13).
+## Passing Test Suites (`tests/` — 12 files / 119 tests)
+- Engine: `seed.test.ts` (8), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (11), `ghost.test.ts` (6), `simulation.test.ts` (42).
+- Render, Audio, UI & Scaffold: `render-helpers.test.ts` (10), `render-invariants.test.ts` (5, AST guard), `dpr-watch.test.ts` (1), `smoke.test.ts` (1), `audio.test.ts` (13), `ui.test.ts` (13).
 
 ## Locked Invariants & Gates (`npm run relay`)
 - Zero DOM/Canvas/Audio in `src/engine/`; zero `shadowBlur` in `src/render/` (AST guard + relay check).
 - `docs/HANDOFF.md` <= 40 lines; `docs/REVIEW_PACKET.md` <= 60 lines (gitignored); commits follow `docs/COMMIT_RULES.md`.
-- Zero external APIs or runtime npm dependencies; QR runs 100% locally.
+- Zero external assets, APIs, or runtime npm dependencies; QR runs 100% locally.
 
 ## Next Actions
-- Run final **Junie Lite verification** and browser smoke check at 1280×720 / 1920×1080.
-- Complete **README (#20)** & **AI showcase case study (#21)** with live URLs, then deploy `dist/` to **Cloudflare Pages** or **Vercel**.
-- Relay log: `docs/AI_SHOWCASE.md` updated via `npm run relay -- --log P1-Polish`.
+- Visual smoke check at 1280×720 / 1920×1080 (verify 2.5D pillars, animated hatch cones, rewind glitch, Swiss HUD, Proof Card).
+- Complete **README (#20)** & **AI showcase case study (#21)** with live URLs, then deploy `dist/`.
+- Relay log: `docs/AI_SHOWCASE.md` updated via `npm run relay -- --log Visual-Overhaul`.

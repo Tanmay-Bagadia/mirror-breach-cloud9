@@ -1,15 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { computeAttractInput, MirrorBreachSimulation } from '../src/engine/simulation';
 import {
+  CLOSE_CALL_COOLDOWN_S,
+  CLOSE_CALL_MIN_PROGRESS,
+  CLOSE_CALL_POINTS,
+  CONE_RANGE_PX,
+  DASH_COOLDOWN_S,
+  DASH_DURATION_S,
+  DASH_SPEED_MULT,
   DETONATION_DURATION_S,
   FIXED_DT,
+  GHOST_WARMUP_S,
   GRAZE_COOLDOWN_S,
   HITSTOP_S,
+  LOCK_ON_DURATION_S,
+  MAX_COMBO_MULT,
   MAX_FRAME_DT,
+  PHASE_GRAZE_POINTS,
   PLAYER_SPEED_PX_S,
   REWIND_DURATION_S,
   ROUND_DURATION_S,
   RUN_HARD_CAP_S,
+  SHARD_PICKUP_POINTS,
   type EngineSnapshot,
   type SimulationEvent,
 } from '../src/engine/types';
@@ -394,4 +406,291 @@ describe('headless 120Hz simulation and state machine', () => {
       expect(human.demoWaypoints).toBeUndefined();
     },
   );
+});
+
+function moveIntoLethalTurretConeEdge(sim: MirrorBreachSimulation, radiusPx = 344): EngineSnapshot {
+  let snap = sim.getSnapshot();
+  for (let i = 0; i < 900 && snap.phase === 'playing'; i++) {
+    const rad = (snap.turret.angleDeg * Math.PI) / 180;
+    const target = {
+      x: snap.turret.pos.x + Math.cos(rad) * radiusPx,
+      y: snap.turret.pos.y + Math.sin(rad) * radiusPx,
+    };
+    const next = sim.stepFrame(FIXED_DT, findWaypointInput(snap, target, false));
+    snap = next;
+    if (snap.lockOnProgress > 0) return snap;
+  }
+  return snap;
+}
+
+function escapeRadiallyOut(sim: MirrorBreachSimulation): { snap: EngineSnapshot; closeCalls: number } {
+  let snap = sim.getSnapshot();
+  let closeCalls = 0;
+  for (let i = 0; i < 12 && snap.phase === 'playing'; i++) {
+    const dx = snap.playerPos.x - snap.turret.pos.x;
+    const dy = snap.playerPos.y - snap.turret.pos.y;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    snap = sim.stepFrame(FIXED_DT, { moveX: dx / len, moveY: dy / len });
+    closeCalls += snap.events.filter((e) => e.type === 'close_call').length;
+    if (snap.lockOnProgress === 0) break;
+  }
+  return { snap, closeCalls };
+}
+
+describe('phase dash, lock-on grace window, close call, and risk shards', () => {
+  it('dashes for ~120ms at 2.4x speed, enforces 2.5s cooldown, and exposes snapshot progress', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    const start = sim.getSnapshot();
+    expect(start.isDashing).toBe(false);
+    expect(start.dashCooldownProgress).toBe(1);
+    expect(start.dashCooldownRemainingS).toBe(0);
+
+    const startX = start.playerPos.x;
+    const firstTick = sim.stepFrame(FIXED_DT, { moveX: 1, moveY: 0, dash: true });
+    expect(firstTick.isDashing).toBe(true);
+    expect(firstTick.dashCooldownRemainingS).toBeGreaterThan(2.4);
+    expect(firstTick.dashCooldownProgress).toBeLessThan(0.05);
+    expect(firstTick.events.some((e) => e.type === 'dash_start')).toBe(true);
+    expect(firstTick.playerPos.x - startX).toBeCloseTo(PLAYER_SPEED_PX_S * DASH_SPEED_MULT * FIXED_DT, 4);
+
+    // Step across dash window and verify dash ends cleanly around 120ms.
+    let dashTicks = 1;
+    let snap = firstTick;
+    for (let i = 0; i < 30; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: 1, moveY: 0, dash: true });
+      if (snap.isDashing) dashTicks += 1;
+    }
+    const dashTimeS = dashTicks * FIXED_DT;
+    expect(dashTimeS).toBeGreaterThanOrEqual(DASH_DURATION_S - FIXED_DT);
+    expect(dashTimeS).toBeLessThanOrEqual(DASH_DURATION_S + FIXED_DT);
+    expect(snap.isDashing).toBe(false);
+    expect(snap.dashCooldownProgress).toBeGreaterThan(0);
+    expect(snap.dashCooldownProgress).toBeLessThan(0.2);
+
+    // Re-triggering while on cooldown must not start a second dash.
+    const blocked = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 1, dash: true });
+    expect(blocked.isDashing).toBe(false);
+
+    // After full 2.5s cooldown elapses, dash is ready again.
+    const remainingTicks = Math.ceil(DASH_COOLDOWN_S / FIXED_DT);
+    for (let i = 0; i < remainingTicks; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    expect(snap.dashCooldownRemainingS).toBe(0);
+    expect(snap.dashCooldownProgress).toBe(1);
+    const secondDash = sim.stepFrame(FIXED_DT, { moveX: -1, moveY: 0, dash: true });
+    expect(secondDash.isDashing).toBe(true);
+  });
+
+  it('replays recorded dash velocity and dash state on Round 2 ghost', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    // Dash straight right at the very start of Round 1.
+    let snap = sim.stepFrame(FIXED_DT, { moveX: 1, moveY: 0, dash: true });
+    for (let i = 0; i < 12; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: 1, moveY: 0 });
+    }
+    clearCurrentRound(sim);
+    advanceThroughRewind(sim);
+
+    const r2 = sim.getSnapshot();
+    expect(r2.round).toBe(2);
+    expect(r2.ghostTracks[0]?.dashFrames?.some(Boolean)).toBe(true);
+
+    // Step through Round 2 start without touching hazards and confirm ghost replays dash state & velocity.
+    let sawGhostDash = false;
+    let maxGhostSpeed = 0;
+    for (let i = 0; i < 60; i++) {
+      const next = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+      const ghost = next.ghosts[0]!;
+      const speed = Math.hypot(ghost.pos.x - ghost.prevPos.x, ghost.pos.y - ghost.prevPos.y) / FIXED_DT;
+      if (ghost.isDashing) {
+        sawGhostDash = true;
+        maxGhostSpeed = Math.max(maxGhostSpeed, speed);
+      }
+    }
+    expect(sawGhostDash).toBe(true);
+    expect(maxGhostSpeed).toBeGreaterThan(PLAYER_SPEED_PX_S * 2.0);
+  });
+
+  it('grants laser-cone invulnerability during dash and awards PHASE GRAZE once per dash across ghost cone', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    // Hold at spawn for 5.0s in Round 1 so the Round 2 ghost stays stationary while we dash across its cone.
+    for (let i = 0; i < 600; i++) {
+      sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    clearCurrentRound(sim);
+    advanceThroughRewind(sim);
+
+    // Move up near the stationary Round 2 ghost while waiting for its 1.2s warmup to finish.
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 420 && snap.phase === 'playing'; i++) {
+      const g = snap.ghosts[0]!;
+      const rad = (g.angleDeg * Math.PI) / 180;
+      const sidePt = {
+        x: g.pos.x + Math.cos(rad) * 110 - Math.sin(rad) * 75,
+        y: g.pos.y + Math.sin(rad) * 110 + Math.cos(rad) * 75,
+      };
+      if (!g.isWarmingUp && Math.hypot(snap.playerPos.x - sidePt.x, snap.playerPos.y - sidePt.y) < 35) {
+        break;
+      }
+      snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, sidePt, true));
+    }
+    expect(snap.phase).toBe('playing');
+    expect(snap.ghosts[0]!.isWarmingUp).toBe(false);
+
+    // Dash straight across the live ghost cone centerline.
+    const gNow = snap.ghosts[0]!;
+    const gRad = (gNow.angleDeg * Math.PI) / 180;
+    const crossPt = {
+      x: gNow.pos.x + Math.cos(gRad) * 110 + Math.sin(gRad) * 75,
+      y: gNow.pos.y + Math.sin(gRad) * 110 - Math.cos(gRad) * 75,
+    };
+    const aimX = crossPt.x - snap.playerPos.x;
+    const aimY = crossPt.y - snap.playerPos.y;
+    const aimLen = Math.max(1, Math.hypot(aimX, aimY));
+    const scoreBefore = snap.bankedScore;
+    const comboBefore = snap.comboMult;
+    let phaseGrazes = 0;
+    for (let i = 0; i < 16; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: aimX / aimLen, moveY: aimY / aimLen, dash: i === 0 });
+      if (snap.isDashing) {
+        expect(snap.lockOnProgress).toBe(0);
+      }
+      expect(snap.phase).toBe('playing');
+      phaseGrazes += snap.events.filter((e) => e.type === 'phase_graze').length;
+    }
+    expect(
+      phaseGrazes,
+      `player=(${snap.playerPos.x.toFixed(1)},${snap.playerPos.y.toFixed(1)}) ghost=(${gNow.pos.x.toFixed(1)},${gNow.pos.y.toFixed(1)}) ang=${gNow.angleDeg.toFixed(1)} warmup=${gNow.isWarmingUp} dash=${snap.isDashing} cd=${snap.dashCooldownRemainingS.toFixed(2)}`,
+    ).toBe(1);
+    expect(snap.bankedScore - scoreBefore).toBe(PHASE_GRAZE_POINTS * comboBefore);
+  });
+
+  it('replaces instant laser capture with 120ms lock-on grace window and awards CLOSE CALL with 1.0s anti-farm cooldown', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    // Move into lethal turret cone until lock-on starts.
+    let snap = moveIntoLethalTurretConeEdge(sim);
+    expect(snap.phase).toBe('playing');
+    expect(snap.lockOnProgress).toBeGreaterThan(0);
+    expect(snap.lockOnProgress).toBeLessThan(1);
+
+    // Stay in cone (tracking centerline): must remain alive before 120ms and catch at 1.0.
+    const maxTicks = Math.ceil((LOCK_ON_DURATION_S + 0.05) / FIXED_DT);
+    let ticksUntilCaught = 0;
+    while (snap.phase === 'playing' && ticksUntilCaught < maxTicks) {
+      const tRad = (snap.turret.angleDeg * Math.PI) / 180;
+      const center = {
+        x: snap.turret.pos.x + Math.cos(tRad) * 180,
+        y: snap.turret.pos.y + Math.sin(tRad) * 180,
+      };
+      snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, center, false));
+      ticksUntilCaught += 1;
+    }
+    expect(snap.phase).toBe('caught');
+    expect(snap.lockOnProgress).toBe(1);
+    expect(ticksUntilCaught).toBeGreaterThanOrEqual(12);
+
+    // Escaping BEFORE 0.35 lock-on cancels capture without awarding CLOSE CALL.
+    const simEarly = new MirrorBreachSimulation('2026-12-18-01');
+    let se = simEarly.getSnapshot();
+    const safeOutside = { x: se.turret.pos.x - 360, y: se.turret.pos.y - 240 };
+    for (let i = 0; i < 600 && se.phase === 'playing'; i++) {
+      if (Math.hypot(se.playerPos.x - safeOutside.x, se.playerPos.y - safeOutside.y) < 12) break;
+      se = simEarly.stepFrame(FIXED_DT, findWaypointInput(se, safeOutside, true));
+    }
+    se = moveIntoLethalTurretConeEdge(simEarly, 350);
+    expect(se.lockOnProgress).toBeGreaterThan(0);
+    expect(se.lockOnProgress).toBeLessThan(CLOSE_CALL_MIN_PROGRESS);
+    const earlyScore = se.bankedScore;
+    const earlyExit = escapeRadiallyOut(simEarly);
+    expect(earlyExit.closeCalls).toBe(0);
+    expect(earlyExit.snap.lockOnProgress).toBe(0);
+    expect(earlyExit.snap.bankedScore).toBe(earlyScore);
+
+    // Verify CLOSE CALL reward when escaping after >= 0.35 lock-on, and 1.0s anti-farm cooldown.
+    const sim2 = new MirrorBreachSimulation('2026-12-18-01');
+    let s2 = moveIntoLethalTurretConeEdge(sim2);
+    for (let i = 0; i < 10 && s2.lockOnProgress < CLOSE_CALL_MIN_PROGRESS; i++) {
+      s2 = sim2.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    expect(s2.lockOnProgress).toBeGreaterThanOrEqual(CLOSE_CALL_MIN_PROGRESS);
+    expect(s2.lockOnProgress).toBeLessThan(1);
+    expect(s2.phase).toBe('playing');
+
+    const scoreBefore = s2.bankedScore;
+    const comboBefore = s2.comboMult;
+    const firstExit = escapeRadiallyOut(sim2);
+    s2 = firstExit.snap;
+    expect(
+      firstExit.closeCalls,
+      `pos=(${s2.playerPos.x.toFixed(1)},${s2.playerPos.y.toFixed(1)}) turret=(${s2.turret.pos.x},${s2.turret.pos.y}) ang=${s2.turret.angleDeg.toFixed(1)} lock=${s2.lockOnProgress.toFixed(2)} phase=${s2.phase} dist=${Math.hypot(s2.playerPos.x - s2.turret.pos.x, s2.playerPos.y - s2.turret.pos.y).toFixed(1)}`,
+    ).toBe(1);
+    expect(s2.lockOnProgress).toBe(0);
+    expect(s2.bankedScore - scoreBefore).toBe(CLOSE_CALL_POINTS * comboBefore);
+
+    // Re-enter and escape again immediately (inside 1.0s cooldown): must NOT re-trigger CLOSE CALL.
+    const escapedStart = s2.totalTimeElapsedS;
+    s2 = moveIntoLethalTurretConeEdge(sim2);
+    for (let i = 0; i < 10 && s2.lockOnProgress < CLOSE_CALL_MIN_PROGRESS; i++) {
+      s2 = sim2.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    const farmedExit = escapeRadiallyOut(sim2);
+    s2 = farmedExit.snap;
+    expect(s2.totalTimeElapsedS - escapedStart).toBeLessThan(CLOSE_CALL_COOLDOWN_S);
+    expect(farmedExit.closeCalls).toBe(0);
+
+    // Wait past the 1.0s cooldown and verify CLOSE CALL can trigger again cleanly.
+    while (s2.totalTimeElapsedS - escapedStart <= CLOSE_CALL_COOLDOWN_S + 0.05 && s2.phase === 'playing') {
+      const tRad = (s2.turret.angleDeg * Math.PI) / 180;
+      const safePt = {
+        x: s2.turret.pos.x - Math.cos(tRad) * 200,
+        y: s2.turret.pos.y - Math.sin(tRad) * 200,
+      };
+      s2 = sim2.stepFrame(FIXED_DT, findWaypointInput(s2, safePt, true));
+    }
+    s2 = moveIntoLethalTurretConeEdge(sim2);
+    for (let i = 0; i < 10 && s2.lockOnProgress < CLOSE_CALL_MIN_PROGRESS; i++) {
+      s2 = sim2.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    const secondExit = escapeRadiallyOut(sim2);
+    expect(secondExit.closeCalls).toBe(1);
+  });
+
+  it('spawns 3 optional Risk Shards awarding +300 x mult and capping combo at x8', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    const initial = sim.getSnapshot();
+    const shards = initial.collectibles.filter((c) => c.kind === 'shard');
+    expect(shards).toHaveLength(3);
+
+    // Collect all 3 shards and confirm each awards +300 * current combo and increments combo.
+    let snap = initial;
+    let totalShardScore = 0;
+    for (const shard of shards) {
+      const beforeScore = snap.bankedScore;
+      const beforeCombo = snap.comboMult;
+      let picked = false;
+      for (let i = 0; i < 600 && snap.phase === 'playing' && !picked; i++) {
+        snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, shard.pos, true));
+        const ev = snap.events.find((e) => e.type === 'shard_pickup');
+        if (ev) {
+          picked = true;
+          expect(snap.comboMult).toBe(Math.min(MAX_COMBO_MULT, beforeCombo + 1));
+          const expected = SHARD_PICKUP_POINTS * beforeCombo;
+          totalShardScore += expected;
+          expect(snap.bankedScore - beforeScore).toBeGreaterThanOrEqual(expected);
+        }
+      }
+      expect(picked, `failed to reach ${shard.id}`).toBe(true);
+    }
+    expect(totalShardScore).toBeGreaterThan(0);
+
+    // Keep grazing near turret fringe to confirm combo never exceeds x8.
+    for (let i = 0; i < 1200 && snap.phase === 'playing'; i++) {
+      const t = snap.turret;
+      const fringeRad = ((t.angleDeg + 25.5) * Math.PI) / 180;
+      const target = { x: t.pos.x + Math.cos(fringeRad) * 260, y: t.pos.y + Math.sin(fringeRad) * 260 };
+      snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, target, false));
+      expect(snap.comboMult).toBeLessThanOrEqual(MAX_COMBO_MULT);
+    }
+  });
 });

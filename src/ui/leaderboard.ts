@@ -30,60 +30,8 @@ const MAX_SHARED_SCORE = 1_000_000;
 const MAX_SHARED_GRAZES = 999;
 
 export const LEADERBOARD_LIMIT = 5;
+export const EMPTY_LEADERBOARD_TEXT = 'NO BREACHES RECORDED YET — CLAIM #1';
 const STORAGE_PREFIX = 'mirror-breach:lb:';
-
-export const SEED_DEMO_LEADERBOARD: readonly LeaderboardEntry[] = [
-  {
-    initials: 'C9X',
-    score: 14200,
-    fullBreach: true,
-    roundsCleared: 4,
-    grazes: 6,
-    totalTimeS: 28.4,
-    seedKey: 'DEMO',
-    timestamp: 1,
-  },
-  {
-    initials: 'BLZ',
-    score: 11850,
-    fullBreach: true,
-    roundsCleared: 4,
-    grazes: 4,
-    totalTimeS: 33.9,
-    seedKey: 'DEMO',
-    timestamp: 2,
-  },
-  {
-    initials: 'VEX',
-    score: 9420,
-    fullBreach: true,
-    roundsCleared: 4,
-    grazes: 2,
-    totalTimeS: 39.2,
-    seedKey: 'DEMO',
-    timestamp: 3,
-  },
-  {
-    initials: 'KAI',
-    score: 6840,
-    fullBreach: false,
-    roundsCleared: 3,
-    grazes: 3,
-    totalTimeS: 34.7,
-    seedKey: 'DEMO',
-    timestamp: 4,
-  },
-  {
-    initials: 'NRD',
-    score: 4320,
-    fullBreach: false,
-    roundsCleared: 2,
-    grazes: 1,
-    totalTimeS: 22.1,
-    seedKey: 'DEMO',
-    timestamp: 5,
-  },
-];
 
 export function cleanInitialsInput(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
@@ -96,13 +44,6 @@ export function parseExactInitials(raw: string): string | null {
 
 export function sanitizeInitials(raw: string): string {
   return cleanInitialsInput(raw) || 'YOU';
-}
-
-export function seedDefaultBoard(seedKey: string): LeaderboardEntry[] {
-  return SEED_DEMO_LEADERBOARD.map((entry) => ({
-    ...entry,
-    seedKey,
-  }));
 }
 
 export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
@@ -182,40 +123,19 @@ function isValidEntryForSeed(value: unknown, expectedSeedKey: string): value is 
   );
 }
 
-function isSameEntry(a: LeaderboardEntry, b: LeaderboardEntry): boolean {
-  return (
-    a.initials === b.initials &&
-    a.score === b.score &&
-    a.fullBreach === b.fullBreach &&
-    a.roundsCleared === b.roundsCleared &&
-    a.grazes === b.grazes &&
-    a.totalTimeS === b.totalTimeS &&
-    a.seedKey === b.seedKey &&
-    a.timestamp === b.timestamp
-  );
-}
-
 export function loadLeaderboard(seedKey: string, storage?: StorageLike | null): LeaderboardEntry[] {
   const store = resolveStorage(storage);
-  if (!store) return seedDefaultBoard(seedKey);
+  if (!store) return [];
 
   try {
     const raw = store.getItem(`${STORAGE_PREFIX}${seedKey}`);
-    if (!raw) return seedDefaultBoard(seedKey);
+    if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return seedDefaultBoard(seedKey);
+    if (!Array.isArray(parsed)) return [];
     const valid = parsed.filter((item): item is LeaderboardEntry => isValidEntryForSeed(item, seedKey));
-    if (valid.length === 0) return seedDefaultBoard(seedKey);
-    if (valid.length < LEADERBOARD_LIMIT) {
-      const vacant = LEADERBOARD_LIMIT - valid.length;
-      const absentDemoRows = seedDefaultBoard(seedKey).filter(
-        (demo) => !valid.some((existing) => isSameEntry(existing, demo)),
-      );
-      return sortLeaderboard([...valid, ...absentDemoRows.slice(0, vacant)]);
-    }
     return sortLeaderboard(valid);
   } catch {
-    return seedDefaultBoard(seedKey);
+    return [];
   }
 }
 
@@ -269,7 +189,10 @@ export function computeRankDeltaText(
   const entry = toCandidateEntry(candidate);
   const sorted = sortLeaderboard(board);
   const first = sorted[0];
-  if (!first || entry.score > first.score) {
+  if (!first) {
+    return entry.score > 0 ? 'NEW #1 BOOTH RECORD!' : EMPTY_LEADERBOARD_TEXT;
+  }
+  if (entry.score > first.score) {
     return 'NEW #1 BOOTH RECORD!';
   }
 
@@ -333,7 +256,7 @@ export function formatRunStoryGrid(
       continue;
     }
     const statusIcon = rec.cleared ? '🟩' : '🟥';
-    const shards = rec.shardsCollected > 0 ? '◆'.repeat(Math.min(2, rec.shardsCollected)) : '◇';
+    const shards = rec.shardsCollected > 0 ? '◆'.repeat(Math.min(3, rec.shardsCollected)) : '◇';
     const grazeText = `⚡${rec.grazes}`;
     const timeText = `${Math.max(0, rec.secondsRemaining).toFixed(1)}s`;
     lines.push(`R${round} ${statusIcon} ${shards} ${grazeText} ${timeText}`);

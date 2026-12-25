@@ -1,10 +1,20 @@
 export const PALETTE = {
-  floor: '#070B14',
-  grid: '#132038',
-  cyan: '#22D3EE',
-  crimson: '#F43F5E',
-  gold: '#F59E0B',
-  white: '#F8FAFC',
+  floor: '#EFECE6',
+  grid: '#DDD7CC',
+  gridMajor: '#C9C2B4',
+  paper: '#F7F4EE',
+  ink: '#14171D',
+  wall: '#181B22',
+  wallSide: '#2A2F3A',
+  wallShade: '#1F242E',
+  wallRoof: '#14171D',
+  wallShadow: 'rgba(24, 27, 34, 0.16)',
+  blue: '#009EE2',
+  blueOutline: '#0A2538',
+  crimson: '#E62626',
+  gold: '#D99200',
+  goldLight: '#F0B429',
+  white: '#FFFFFF',
 } as const;
 
 export function hexToRgba(hex: string, alpha: number): string {

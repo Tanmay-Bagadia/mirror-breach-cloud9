@@ -1,23 +1,31 @@
 import { hashSeedKey, mulberry32 } from '../engine/rng';
-import { WORLD_HEIGHT, WORLD_WIDTH, type Rect } from '../engine/types';
+import { WORLD_HEIGHT, WORLD_WIDTH, type Rect, type Vec2 } from '../engine/types';
 import { hexToRgba, PALETTE } from './palette';
 
 export const BLOOM_SCALE = 0.5;
 export const BLOOM_WIDTH = Math.round(WORLD_WIDTH * BLOOM_SCALE);
 export const BLOOM_HEIGHT = Math.round(WORLD_HEIGHT * BLOOM_SCALE);
-export const GLOW_SPRITE_SIZE = 128;
+export const GRAIN_TILE_SIZE = 128;
+export const HATCH_TILE_SIZE = 24;
+export const EXTRUDE_SCALE = 1.045;
+export const SHADOW_OFFSET_X = 11;
+export const SHADOW_OFFSET_Y = 13;
 
-export interface GlowSpriteAtlas {
-  readonly cyanOrb: HTMLCanvasElement;
-  readonly crimsonOrb: HTMLCanvasElement;
-  readonly goldOrb: HTMLCanvasElement;
-  readonly whiteFlash: HTMLCanvasElement;
-  readonly bloomCanvas: HTMLCanvasElement;
-  readonly bloomCtx: CanvasRenderingContext2D;
+const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+export interface SpriteAtlas {
+  readonly grainCanvas: HTMLCanvasElement;
+  readonly grainPattern: CanvasPattern | null;
+  readonly grazeHatchPattern: CanvasPattern | null;
+  readonly lethalHatchPattern: CanvasPattern | null;
   readonly backdropCanvas: HTMLCanvasElement;
   readonly backdropCtx: CanvasRenderingContext2D;
-  readonly backdropBloomCanvas: HTMLCanvasElement;
-  readonly backdropBloomCtx: CanvasRenderingContext2D;
+  readonly pillarsCanvas: HTMLCanvasElement;
+  readonly pillarsCtx: CanvasRenderingContext2D;
+  readonly shadowScratchCanvas: HTMLCanvasElement;
+  readonly shadowScratchCtx: CanvasRenderingContext2D;
+  readonly frameCanvas: HTMLCanvasElement;
+  readonly frameCtx: CanvasRenderingContext2D;
   bakedSeedKey: string | null;
 }
 
@@ -35,192 +43,294 @@ function createCanvas(width: number, height: number): {
   return { canvas, ctx };
 }
 
-function bakeRadialGlow(colorHex: string, coreRadiusRatio: number): HTMLCanvasElement {
-  const { canvas, ctx } = createCanvas(GLOW_SPRITE_SIZE, GLOW_SPRITE_SIZE);
-  const half = GLOW_SPRITE_SIZE / 2;
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0, hexToRgba(PALETTE.white, 0.92));
-  grad.addColorStop(coreRadiusRatio, hexToRgba(colorHex, 0.72));
-  grad.addColorStop(0.45, hexToRgba(colorHex, 0.25));
-  grad.addColorStop(1, hexToRgba(colorHex, 0));
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, GLOW_SPRITE_SIZE, GLOW_SPRITE_SIZE);
+/** Projects a base vertex outward from the arena center by EXTRUDE_SCALE (1.045x). */
+export function projectExtrudedVertex(
+  x: number,
+  y: number,
+  scale = EXTRUDE_SCALE,
+  centerX = WORLD_WIDTH / 2,
+  centerY = WORLD_HEIGHT / 2,
+): Vec2 {
+  return {
+    x: centerX + (x - centerX) * scale,
+    y: centerY + (y - centerY) * scale,
+  };
+}
+
+/** Startup-baked 128x128 deterministic matte paper/concrete grain tile. */
+function bakePaperGrainTile(): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(GRAIN_TILE_SIZE, GRAIN_TILE_SIZE);
+  const rng = mulberry32(hashSeedKey('mirror-breach#paper-grain-128'));
+
+  // Fine mineral tooth & subtle warm/cool speckles (tile-safe)
+  for (let i = 0; i < 1650; i++) {
+    const x = Math.floor(rng() * GRAIN_TILE_SIZE);
+    const y = Math.floor(rng() * GRAIN_TILE_SIZE);
+    const pick = rng();
+    if (pick < 0.45) {
+      ctx.fillStyle = `rgba(20, 23, 29, ${(0.018 + rng() * 0.032).toFixed(3)})`;
+    } else if (pick < 0.78) {
+      ctx.fillStyle = `rgba(148, 138, 122, ${(0.03 + rng() * 0.055).toFixed(3)})`;
+    } else {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.08 + rng() * 0.14).toFixed(3)})`;
+    }
+    const sz = rng() > 0.86 ? 2 : 1;
+    ctx.fillRect(x, y, sz, sz);
+  }
+
+  // Subtle architectural concrete micro-pores
+  for (let i = 0; i < 28; i++) {
+    const x = rng() * GRAIN_TILE_SIZE;
+    const y = rng() * GRAIN_TILE_SIZE;
+    const r = 0.7 + rng() * 1.1;
+    ctx.fillStyle = `rgba(24, 27, 34, ${(0.028 + rng() * 0.025).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Wrapped faint paper fibers
+  ctx.lineWidth = 0.75;
+  for (let i = 0; i < 36; i++) {
+    const x = rng() * GRAIN_TILE_SIZE;
+    const y = rng() * GRAIN_TILE_SIZE;
+    const ang = rng() * Math.PI * 2;
+    const len = 4 + rng() * 9;
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    ctx.strokeStyle =
+      rng() > 0.4
+        ? `rgba(130, 121, 106, ${(0.035 + rng() * 0.035).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.08 + rng() * 0.08).toFixed(3)})`;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        if (
+          x + ox * GRAIN_TILE_SIZE < -len ||
+          x + ox * GRAIN_TILE_SIZE > GRAIN_TILE_SIZE + len ||
+          y + oy * GRAIN_TILE_SIZE < -len ||
+          y + oy * GRAIN_TILE_SIZE > GRAIN_TILE_SIZE + len
+        ) {
+          continue;
+        }
+        ctx.beginPath();
+        ctx.moveTo(x + ox * GRAIN_TILE_SIZE, y + oy * GRAIN_TILE_SIZE);
+        ctx.lineTo(ex + ox * GRAIN_TILE_SIZE, ey + oy * GRAIN_TILE_SIZE);
+        ctx.stroke();
+      }
+    }
+  }
+
   return canvas;
 }
 
-export function createGlowSpriteAtlas(): GlowSpriteAtlas {
-  const bloom = createCanvas(BLOOM_WIDTH, BLOOM_HEIGHT);
-  bloom.ctx.setTransform(BLOOM_SCALE, 0, 0, BLOOM_SCALE, 0, 0);
+/** Startup-baked seamless 45-degree diagonal hazard-hatch tile. */
+function bakeHazardHatchTile(stripeAlpha: number, bgAlpha: number, lineWidth: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(HATCH_TILE_SIZE, HATCH_TILE_SIZE);
+  ctx.fillStyle = hexToRgba(PALETTE.crimson, bgAlpha);
+  ctx.fillRect(0, 0, HATCH_TILE_SIZE, HATCH_TILE_SIZE);
 
+  ctx.strokeStyle = hexToRgba(PALETTE.crimson, stripeAlpha);
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'butt';
+  const step = HATCH_TILE_SIZE / 2;
+  ctx.beginPath();
+  for (let d = -HATCH_TILE_SIZE; d <= HATCH_TILE_SIZE * 2; d += step) {
+    ctx.moveTo(d, HATCH_TILE_SIZE + 4);
+    ctx.lineTo(d + HATCH_TILE_SIZE + 8, -4);
+  }
+  ctx.stroke();
+  return canvas;
+}
+
+export function createSpriteAtlas(): SpriteAtlas {
   const backdrop = createCanvas(WORLD_WIDTH, WORLD_HEIGHT);
-  const backdropBloom = createCanvas(BLOOM_WIDTH, BLOOM_HEIGHT);
-  backdropBloom.ctx.setTransform(BLOOM_SCALE, 0, 0, BLOOM_SCALE, 0, 0);
+  const pillars = createCanvas(WORLD_WIDTH, WORLD_HEIGHT);
+  const shadowScratch = createCanvas(WORLD_WIDTH, WORLD_HEIGHT);
+  const frame = createCanvas(WORLD_WIDTH, WORLD_HEIGHT);
+  const grainCanvas = bakePaperGrainTile();
+  const grazeHatchCanvas = bakeHazardHatchTile(0.18, 0.055, 2.4);
+  const lethalHatchCanvas = bakeHazardHatchTile(0.38, 0.14, 4.2);
 
   return {
-    cyanOrb: bakeRadialGlow(PALETTE.cyan, 0.14),
-    crimsonOrb: bakeRadialGlow(PALETTE.crimson, 0.16),
-    goldOrb: bakeRadialGlow(PALETTE.gold, 0.16),
-    whiteFlash: bakeRadialGlow(PALETTE.white, 0.2),
-    bloomCanvas: bloom.canvas,
-    bloomCtx: bloom.ctx,
+    grainCanvas,
+    grainPattern: backdrop.ctx.createPattern(grainCanvas, 'repeat'),
+    grazeHatchPattern: backdrop.ctx.createPattern(grazeHatchCanvas, 'repeat'),
+    lethalHatchPattern: backdrop.ctx.createPattern(lethalHatchCanvas, 'repeat'),
     backdropCanvas: backdrop.canvas,
     backdropCtx: backdrop.ctx,
-    backdropBloomCanvas: backdropBloom.canvas,
-    backdropBloomCtx: backdropBloom.ctx,
+    pillarsCanvas: pillars.canvas,
+    pillarsCtx: pillars.ctx,
+    shadowScratchCanvas: shadowScratch.canvas,
+    shadowScratchCtx: shadowScratch.ctx,
+    frameCanvas: frame.canvas,
+    frameCtx: frame.ctx,
     bakedSeedKey: null,
   };
 }
 
-function drawCircuitTraces(ctx: CanvasRenderingContext2D, seedKey: string): void {
-  const rng = mulberry32(hashSeedKey(`${seedKey}#pcb`));
-  ctx.save();
-  ctx.lineWidth = 1.5;
-
-  // Deterministic PCB elbow traces along left/right margins and outer corners
-  for (let i = 0; i < 20; i++) {
-    const leftSide = i % 2 === 0;
-    const startX = leftSide ? 24 : WORLD_WIDTH - 24;
-    const startY = 100 + Math.floor(rng() * (WORLD_HEIGHT - 160));
-    const segA = 32 + rng() * 90;
-    const dirY = rng() > 0.5 ? 1 : -1;
-    const diag = 22 + rng() * 34;
-    const segB = 26 + rng() * 70;
-    const dirX = leftSide ? 1 : -1;
-
-    const x1 = startX + dirX * segA;
-    const x2 = x1 + dirX * diag;
-    const y2 = startY + dirY * diag;
-    const x3 = x2 + dirX * segB;
-
-    const isAccent = i % 5 === 0;
-    ctx.strokeStyle = isAccent ? hexToRgba(PALETTE.cyan, 0.22) : hexToRgba(PALETTE.grid, 0.95);
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(x1, startY);
-    ctx.lineTo(x2, y2);
-    ctx.lineTo(x3, y2);
-    ctx.stroke();
-
-    ctx.fillStyle = isAccent ? hexToRgba(PALETTE.gold, 0.35) : hexToRgba(PALETTE.cyan, 0.24);
-    ctx.beginPath();
-    ctx.arc(x3, y2, isAccent ? 3.2 : 2.3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawArenaFrame(ctx: CanvasRenderingContext2D, bloomCtx: CanvasRenderingContext2D): void {
-  const pad = 18;
-  const top = pad;
-  const right = WORLD_WIDTH - pad;
-  const bottom = WORLD_HEIGHT - pad;
-  const cut = 18;
-
-  const traceFrame = (c: CanvasRenderingContext2D): void => {
-    c.beginPath();
-    c.moveTo(pad + cut, top);
-    c.lineTo(right - cut, top);
-    c.lineTo(right, top + cut);
-    c.lineTo(right, bottom - cut);
-    c.lineTo(right - cut, bottom);
-    c.lineTo(pad + cut, bottom);
-    c.lineTo(pad, bottom - cut);
-    c.lineTo(pad, top + cut);
-    c.closePath();
-  };
-
-  ctx.save();
-  traceFrame(ctx);
-  ctx.strokeStyle = hexToRgba(PALETTE.cyan, 0.38);
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.restore();
-
-  bloomCtx.save();
-  traceFrame(bloomCtx);
-  bloomCtx.strokeStyle = hexToRgba(PALETTE.cyan, 0.22);
-  bloomCtx.lineWidth = 3;
-  bloomCtx.stroke();
-  bloomCtx.restore();
-}
-
-function drawBeveledPillar(
+function drawCastShadowHull(
   ctx: CanvasRenderingContext2D,
-  bloomCtx: CanvasRenderingContext2D,
-  pillar: Rect,
-  accentHex: string,
+  rect: Rect,
+  ox = SHADOW_OFFSET_X,
+  oy = SHADOW_OFFSET_Y,
 ): void {
-  const { x, y, w, h } = pillar;
-  const inset = 6;
-  const cap = Math.min(12, Math.min(w, h) * 0.28);
-
-  // Dark translucent recessed body
-  ctx.save();
-  ctx.fillStyle = hexToRgba(PALETTE.floor, 0.88);
-  ctx.fillRect(x, y, w, h);
-
-  // Subtle tinted inner fill
-  ctx.fillStyle = hexToRgba(accentHex, 0.08);
-  ctx.fillRect(x, y, w, h);
-
-  // Diagonal 45° blueprint hatching inside recessed core
-  ctx.save();
+  const { x, y, w, h } = rect;
   ctx.beginPath();
-  ctx.rect(x + inset, y + inset, Math.max(0, w - inset * 2), Math.max(0, h - inset * 2));
-  ctx.clip();
-  ctx.strokeStyle = hexToRgba(accentHex, 0.18);
-  ctx.lineWidth = 1.2;
-  const span = w + h;
-  ctx.beginPath();
-  for (let d = -h; d < span; d += 9) {
-    ctx.moveTo(x + d, y);
-    ctx.lineTo(x + d - h, y + h);
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w + ox, y + oy);
+  ctx.lineTo(x + w + ox, y + h + oy);
+  ctx.lineTo(x + ox, y + h + oy);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawPerimeterWallsAndShadows(
+  shadowCtx: CanvasRenderingContext2D,
+  pillarsCtx: CanvasRenderingContext2D,
+): void {
+  const t = 6;
+  // Crisp inner cast shadow along top and left perimeter walls (directional light from top-left)
+  shadowCtx.fillRect(0, t, WORLD_WIDTH, 10);
+  shadowCtx.fillRect(t, 0, 10, WORLD_HEIGHT);
+
+  // Outer perimeter vault curbs
+  pillarsCtx.save();
+  pillarsCtx.fillStyle = PALETTE.wall;
+  pillarsCtx.fillRect(0, 0, WORLD_WIDTH, t);
+  pillarsCtx.fillRect(0, WORLD_HEIGHT - t, WORLD_WIDTH, t);
+  pillarsCtx.fillRect(0, 0, t, WORLD_HEIGHT);
+  pillarsCtx.fillRect(WORLD_WIDTH - t, 0, t, WORLD_HEIGHT);
+
+  // Lit/shaded inner bevel edges on perimeter frame
+  pillarsCtx.fillStyle = PALETTE.wallSide;
+  pillarsCtx.fillRect(t - 1, WORLD_HEIGHT - t, WORLD_WIDTH - t * 2 + 2, 2);
+  pillarsCtx.fillRect(WORLD_WIDTH - t, t - 1, 2, WORLD_HEIGHT - t * 2 + 2);
+  pillarsCtx.fillStyle = PALETTE.wallRoof;
+  pillarsCtx.fillRect(0, 0, WORLD_WIDTH, 2);
+  pillarsCtx.fillRect(0, WORLD_HEIGHT - 2, WORLD_WIDTH, 2);
+  pillarsCtx.fillRect(0, 0, 2, WORLD_HEIGHT);
+  pillarsCtx.fillRect(WORLD_WIDTH - 2, 0, 2, WORLD_HEIGHT);
+
+  // Subtle architectural drafting ruler ticks along perimeter rim
+  pillarsCtx.strokeStyle = hexToRgba(PALETTE.paper, 0.36);
+  pillarsCtx.lineWidth = 1;
+  pillarsCtx.beginPath();
+  for (let x = 80; x < WORLD_WIDTH; x += 80) {
+    pillarsCtx.moveTo(x + 0.5, 0);
+    pillarsCtx.lineTo(x + 0.5, 5);
+    pillarsCtx.moveTo(x + 0.5, WORLD_HEIGHT - 5);
+    pillarsCtx.lineTo(x + 0.5, WORLD_HEIGHT);
   }
-  ctx.stroke();
-  ctx.restore();
+  for (let y = 80; y < WORLD_HEIGHT; y += 80) {
+    pillarsCtx.moveTo(0, y + 0.5);
+    pillarsCtx.lineTo(5, y + 0.5);
+    pillarsCtx.moveTo(WORLD_WIDTH - 5, y + 0.5);
+    pillarsCtx.lineTo(WORLD_WIDTH, y + 0.5);
+  }
+  pillarsCtx.stroke();
+  pillarsCtx.restore();
+}
 
-  // Inner frame + outer beveled rim
-  ctx.strokeStyle = hexToRgba(accentHex, 0.35);
+function drawExtrudedPillar(ctx: CanvasRenderingContext2D, pillar: Rect): void {
+  const { x, y, w, h } = pillar;
+  const b0: Vec2 = { x, y };
+  const b1: Vec2 = { x: x + w, y };
+  const b2: Vec2 = { x: x + w, y: y + h };
+  const b3: Vec2 = { x, y: y + h };
+
+  const t0 = projectExtrudedVertex(b0.x, b0.y);
+  const t1 = projectExtrudedVertex(b1.x, b1.y);
+  const t2 = projectExtrudedVertex(b2.x, b2.y);
+  const t3 = projectExtrudedVertex(b3.x, b3.y);
+
+  ctx.save();
+  // Base charcoal footprint so zero hairline seams appear between faces
+  ctx.fillStyle = PALETTE.wall;
+  ctx.fillRect(x, y, w, h);
+
+  // 4 extruded side faces (lit north/west #2A2F3A, shaded south/east #1F242E)
+  const faces: ReadonlyArray<{
+    pts: readonly [Vec2, Vec2, Vec2, Vec2];
+    fill: string;
+  }> = [
+    { pts: [b0, b1, t1, t0], fill: PALETTE.wallSide }, // North
+    { pts: [b3, b0, t0, t3], fill: PALETTE.wallSide }, // West
+    { pts: [b1, b2, t2, t1], fill: PALETTE.wallShade }, // East
+    { pts: [b2, b3, t3, t2], fill: PALETTE.wallShade }, // South
+  ];
+
+  ctx.strokeStyle = PALETTE.wallRoof;
   ctx.lineWidth = 1;
-  ctx.strokeRect(x + inset, y + inset, Math.max(0, w - inset * 2), Math.max(0, h - inset * 2));
+  for (const face of faces) {
+    ctx.beginPath();
+    ctx.moveTo(face.pts[0].x, face.pts[0].y);
+    ctx.lineTo(face.pts[1].x, face.pts[1].y);
+    ctx.lineTo(face.pts[2].x, face.pts[2].y);
+    ctx.lineTo(face.pts[3].x, face.pts[3].y);
+    ctx.closePath();
+    ctx.fillStyle = face.fill;
+    ctx.fill();
+    ctx.stroke();
+  }
 
-  ctx.strokeStyle = hexToRgba(accentHex, 0.88);
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
-
-  // Corner armor brackets matching concept reference
-  ctx.strokeStyle = hexToRgba(PALETTE.white, 0.55);
-  ctx.lineWidth = 2.2;
+  // Projected roof face (#14171D)
   ctx.beginPath();
-  // TL
-  ctx.moveTo(x - 1, y + cap);
-  ctx.lineTo(x - 1, y - 1);
-  ctx.lineTo(x + cap, y - 1);
-  // TR
-  ctx.moveTo(x + w - cap, y - 1);
-  ctx.lineTo(x + w + 1, y - 1);
-  ctx.lineTo(x + w + 1, y + cap);
-  // BR
-  ctx.moveTo(x + w + 1, y + h - cap);
-  ctx.lineTo(x + w + 1, y + h + 1);
-  ctx.lineTo(x + w - cap, y + h + 1);
-  // BL
-  ctx.moveTo(x + cap, y + h + 1);
-  ctx.lineTo(x - 1, y + h + 1);
-  ctx.lineTo(x - 1, y + h - cap);
-  ctx.stroke();
-  ctx.restore();
+  ctx.moveTo(t0.x, t0.y);
+  ctx.lineTo(t1.x, t1.y);
+  ctx.lineTo(t2.x, t2.y);
+  ctx.lineTo(t3.x, t3.y);
+  ctx.closePath();
+  ctx.fillStyle = PALETTE.wallRoof;
+  ctx.fill();
 
-  // Static offscreen bloom rim (zero per-frame cost)
-  bloomCtx.save();
-  bloomCtx.strokeStyle = hexToRgba(accentHex, 0.55);
-  bloomCtx.lineWidth = 4;
-  bloomCtx.strokeRect(x, y, w, h);
-  bloomCtx.restore();
+  // Crisp subtle edge rim + top-left sunlit chamfer line
+  ctx.strokeStyle = PALETTE.wallSide;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(t3.x, t3.y);
+  ctx.lineTo(t0.x, t0.y);
+  ctx.lineTo(t1.x, t1.y);
+  ctx.strokeStyle = hexToRgba(PALETTE.floor, 0.24);
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Subtle inset architectural roof seam for tactile scale-model depth
+  const rcx = (t0.x + t1.x + t2.x + t3.x) * 0.25;
+  const rcy = (t0.y + t1.y + t2.y + t3.y) * 0.25;
+  const insetRatio = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(rcx + (t0.x - rcx) * insetRatio, rcy + (t0.y - rcy) * insetRatio);
+  ctx.lineTo(rcx + (t1.x - rcx) * insetRatio, rcy + (t1.y - rcy) * insetRatio);
+  ctx.lineTo(rcx + (t2.x - rcx) * insetRatio, rcy + (t2.y - rcy) * insetRatio);
+  ctx.lineTo(rcx + (t3.x - rcx) * insetRatio, rcy + (t3.y - rcy) * insetRatio);
+  ctx.closePath();
+  ctx.strokeStyle = hexToRgba(PALETTE.wallSide, 0.72);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Small crisp corner miter cross inside roof
+  ctx.strokeStyle = hexToRgba(PALETTE.floor, 0.12);
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(t0.x, t0.y);
+  ctx.lineTo(rcx + (t0.x - rcx) * insetRatio, rcy + (t0.y - rcy) * insetRatio);
+  ctx.moveTo(t1.x, t1.y);
+  ctx.lineTo(rcx + (t1.x - rcx) * insetRatio, rcy + (t1.y - rcy) * insetRatio);
+  ctx.moveTo(t2.x, t2.y);
+  ctx.lineTo(rcx + (t2.x - rcx) * insetRatio, rcy + (t2.y - rcy) * insetRatio);
+  ctx.moveTo(t3.x, t3.y);
+  ctx.lineTo(rcx + (t3.x - rcx) * insetRatio, rcy + (t3.y - rcy) * insetRatio);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 export function bakeArenaBackdrop(
-  atlas: GlowSpriteAtlas,
+  atlas: SpriteAtlas,
   seedKey: string,
   pillars: readonly Rect[],
 ): void {
@@ -228,29 +338,25 @@ export function bakeArenaBackdrop(
   atlas.bakedSeedKey = seedKey;
 
   const ctx = atlas.backdropCtx;
-  const bloomCtx = atlas.backdropBloomCtx;
+  const pillarsCtx = atlas.pillarsCtx;
+  const shadowCtx = atlas.shadowScratchCtx;
 
   ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-  bloomCtx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  pillarsCtx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  shadowCtx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-  // Obsidian floor with subtle center spotlight depth
+  // 1. Warm matte alabaster concrete base
   ctx.fillStyle = PALETTE.floor;
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-  const floorGrad = ctx.createRadialGradient(
-    WORLD_WIDTH / 2,
-    WORLD_HEIGHT / 2 + 24,
-    80,
-    WORLD_WIDTH / 2,
-    WORLD_HEIGHT / 2,
-    WORLD_WIDTH * 0.62,
-  );
-  floorGrad.addColorStop(0, hexToRgba(PALETTE.grid, 0.34));
-  floorGrad.addColorStop(1, hexToRgba(PALETTE.floor, 0));
-  ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-  // Minor blueprint grid (40px)
-  ctx.strokeStyle = hexToRgba(PALETTE.grid, 0.55);
+  // 2. Startup-baked 128x128 deterministic paper/concrete grain pattern
+  if (atlas.grainPattern) {
+    ctx.fillStyle = atlas.grainPattern;
+    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  }
+
+  // 3. Crisp architectural drafting grid (#DDD7CC minor, #C9C2B4 major)
+  ctx.strokeStyle = PALETTE.grid;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 0; x <= WORLD_WIDTH; x += 40) {
@@ -263,27 +369,70 @@ export function bakeArenaBackdrop(
   }
   ctx.stroke();
 
-  // Major blueprint crosshairs (160px)
-  ctx.strokeStyle = hexToRgba(PALETTE.cyan, 0.22);
+  ctx.strokeStyle = PALETTE.gridMajor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 160; x < WORLD_WIDTH; x += 160) {
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, WORLD_HEIGHT);
+  }
+  for (let y = 160; y < WORLD_HEIGHT; y += 160) {
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(WORLD_WIDTH, y + 0.5);
+  }
+  ctx.stroke();
+
+  // Subtle architectural registration crosshairs at major intersections
+  ctx.strokeStyle = hexToRgba(PALETTE.ink, 0.22);
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  for (let x = 80; x < WORLD_WIDTH; x += 160) {
-    for (let y = 120; y < WORLD_HEIGHT; y += 160) {
-      ctx.moveTo(x - 6, y);
-      ctx.lineTo(x + 6, y);
-      ctx.moveTo(x, y - 6);
-      ctx.lineTo(x, y + 6);
+  for (let x = 160; x < WORLD_WIDTH; x += 160) {
+    for (let y = 160; y < WORLD_HEIGHT; y += 160) {
+      ctx.moveTo(x - 6, y + 0.5);
+      ctx.lineTo(x + 7, y + 0.5);
+      ctx.moveTo(x + 0.5, y - 6);
+      ctx.lineTo(x + 0.5, y + 7);
     }
   }
   ctx.stroke();
 
-  drawCircuitTraces(ctx, seedKey);
-  drawArenaFrame(ctx, bloomCtx);
+  // Subtle blueprint sheet annotations in outer floor margins
+  ctx.save();
+  ctx.fillStyle = hexToRgba(PALETTE.ink, 0.26);
+  ctx.font = `700 10px ${MONO_FONT}`;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText(`PLAN // ${seedKey}`, 20, 14);
+  ctx.textAlign = 'right';
+  ctx.fillText('1:1 ARCHITECTURAL VAULT  [1280×720]', WORLD_WIDTH - 20, 14);
+  ctx.textBaseline = 'bottom';
+  ctx.textAlign = 'left';
+  ctx.fillText('ELEV +4.5% EXTRUSION', 20, WORLD_HEIGHT - 12);
+  ctx.textAlign = 'right';
+  ctx.fillText('DAYLIGHT SPEC // C9', WORLD_WIDTH - 20, WORLD_HEIGHT - 12);
+  ctx.restore();
 
-  // Beveled cover pillars (alternating cyan / gold rims like target frame)
-  for (let i = 0; i < pillars.length; i++) {
-    const pillar = pillars[i]!;
-    const accent = i % 2 === 0 ? PALETTE.cyan : PALETTE.gold;
-    drawBeveledPillar(ctx, bloomCtx, pillar, accent);
+  // 4. Unified hard-edge offset cast shadows (composited once at 0.16 so overlaps stay uniform)
+  shadowCtx.fillStyle = PALETTE.wall;
+  drawPerimeterWallsAndShadows(shadowCtx, pillarsCtx);
+  for (const pillar of pillars) {
+    drawCastShadowHull(shadowCtx, pillar);
+  }
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.drawImage(atlas.shadowScratchCanvas, 0, 0);
+  ctx.restore();
+
+  // 5. Sort pillars farthest-to-nearest from arena nadir so 2.5D roofs overlap properly
+  const cx = WORLD_WIDTH / 2;
+  const cy = WORLD_HEIGHT / 2;
+  const sorted = [...pillars].sort((a, b) => {
+    const da = Math.hypot(a.x + a.w / 2 - cx, a.y + a.h / 2 - cy);
+    const db = Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy);
+    return db - da;
+  });
+
+  for (const pillar of sorted) {
+    drawExtrudedPillar(pillarsCtx, pillar);
   }
 }

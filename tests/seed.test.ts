@@ -4,7 +4,7 @@ import { generateArena, isArenaReachable } from '../src/engine/arena';
 import { MirrorBreachSimulation } from '../src/engine/simulation';
 import { WORLD_HEIGHT, WORLD_WIDTH, type RoundNumber } from '../src/engine/types';
 import { maybeRefreshAttractSeed } from '../src/ui/booth';
-import { loadLeaderboard, saveLeaderboard, seedDefaultBoard, type StorageLike } from '../src/ui/leaderboard';
+import { loadLeaderboard, saveLeaderboard, type LeaderboardEntry, type StorageLike } from '../src/ui/leaderboard';
 
 const ROUNDS: readonly RoundNumber[] = [1, 2, 3, 4];
 
@@ -69,8 +69,27 @@ describe('hourly seed PRNG and deterministic arena', () => {
         expect(layout.coreSpawn.x).toBeLessThanOrEqual(maxX);
         expect(layout.coreSpawn.y).toBeGreaterThanOrEqual(minY);
         expect(layout.coreSpawn.y).toBeLessThanOrEqual(maxY);
-        expect(layout.shardSpawns).toHaveLength(2);
+        expect(layout.shardSpawns).toHaveLength(3);
         expect(isArenaReachable(layout)).toBe(true);
+        for (let i = 0; i < layout.shardSpawns.length; i++) {
+          const shard = layout.shardSpawns[i]!;
+          expect(Math.hypot(shard.x - layout.turretOrigin.x, shard.y - layout.turretOrigin.y)).toBeGreaterThanOrEqual(95);
+          expect(Math.hypot(shard.x - layout.spawn.x, shard.y - layout.spawn.y)).toBeGreaterThanOrEqual(115);
+          expect(Math.hypot(shard.x - layout.exit.x, shard.y - layout.exit.y)).toBeGreaterThanOrEqual(115);
+          expect(Math.hypot(shard.x - layout.coreSpawn.x, shard.y - layout.coreSpawn.y)).toBeGreaterThanOrEqual(95);
+          for (const pillar of layout.pillars) {
+            const inside =
+              shard.x >= pillar.x - 30 &&
+              shard.x <= pillar.x + pillar.w + 30 &&
+              shard.y >= pillar.y - 30 &&
+              shard.y <= pillar.y + pillar.h + 30;
+            expect(inside, `${seedKey} r${round} shard ${i} overlaps pillar`).toBe(false);
+          }
+          for (let j = i + 1; j < layout.shardSpawns.length; j++) {
+            const other = layout.shardSpawns[j]!;
+            expect(Math.hypot(shard.x - other.x, shard.y - other.y)).toBeGreaterThanOrEqual(105);
+          }
+        }
       }
     }
   });
@@ -119,8 +138,18 @@ describe('hourly seed PRNG and deterministic arena', () => {
       expect(pinnedRun.seedKey).toBe('2026-12-25-09');
 
       // Unsaved card from 09 saves to mirror-breach:lb:2026-12-25-09
-      const oldBoard = seedDefaultBoard(pinnedRun.seedKey);
-      oldBoard[0] = { ...oldBoard[0]!, initials: 'OLD', score: 19999 };
+      const oldBoard: LeaderboardEntry[] = [
+        {
+          initials: 'OLD',
+          score: 19999,
+          fullBreach: true,
+          roundsCleared: 4,
+          grazes: 3,
+          totalTimeS: 25.5,
+          seedKey: pinnedRun.seedKey,
+          timestamp: 100,
+        },
+      ];
       saveLeaderboard(pinnedRun.seedKey, oldBoard, storage);
       expect(storeMap.has('mirror-breach:lb:2026-12-25-09')).toBe(true);
       expect(storeMap.has('mirror-breach:lb:2026-12-25-10')).toBe(false);

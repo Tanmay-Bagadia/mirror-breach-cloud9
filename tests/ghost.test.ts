@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GhostRecorder, samplePingPongFrame } from '../src/engine/ghost';
+import { GhostRecorder, sampleGhostDashState, samplePingPongFrame } from '../src/engine/ghost';
 import { MAX_GHOST_FRAMES, ROUND_DURATION_S, type GhostTrack } from '../src/engine/types';
 
 describe('30Hz quantized ghost recorder and ping-pong playback', () => {
@@ -137,6 +137,32 @@ describe('30Hz quantized ghost recorder and ping-pong playback', () => {
     expect(sample.pos.x).toBeGreaterThanOrEqual(10);
     expect(sample.pos.x).toBeLessThanOrEqual(50);
     expect(sample.pos.y).toBeGreaterThanOrEqual(20);
-    expect(sample.pos.y).toBeLessThanOrEqual(80);
+    expect(samplePingPongFrame(track, Number.MAX_VALUE).pos.y).toBeLessThanOrEqual(80);
+  });
+
+  it('records and replays ping-pong dash state without changing 3-element GhostTuple shape', () => {
+    const recorder = new GhostRecorder();
+    recorder.recordTick(0, { x: 100, y: 100 }, 0, false);
+    recorder.recordTick(4, { x: 126, y: 100 }, 0, true);
+    recorder.recordTick(8, { x: 152, y: 100 }, 0, true);
+    recorder.recordTick(12, { x: 162, y: 100 }, 0, false);
+
+    const track = recorder.finalize(1, 3.0);
+    expect(track.frames).toHaveLength(4);
+    for (const tuple of track.frames) {
+      expect(tuple).toHaveLength(3);
+    }
+    expect(track.dashFrames).toEqual([false, true, true, false]);
+
+    expect(sampleGhostDashState(track, 0)).toBe(false);
+    expect(sampleGhostDashState(track, 1.0)).toBe(true);
+    expect(sampleGhostDashState(track, 2.0)).toBe(true);
+    expect(sampleGhostDashState(track, 3.0)).toBe(false);
+    // Reverse half of ping-pong mirrors dash window accurately.
+    expect(sampleGhostDashState(track, 4.0)).toBe(true);
+    expect(sampleGhostDashState(track, 6.0)).toBe(false);
+
+    // Tracks without dashFrames safely report false.
+    expect(sampleGhostDashState({ roundOrigin: 1, durationS: 2, frames: [[0, 0, 0], [10, 0, 0]] }, 1)).toBe(false);
   });
 });

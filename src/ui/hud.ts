@@ -1,6 +1,6 @@
 import { TOTAL_ROUNDS, type EngineSnapshot } from '../engine/types';
 import { formatRoundTimer } from '../render/effects';
-import type { LeaderboardEntry } from './leaderboard';
+import { EMPTY_LEADERBOARD_TEXT, type LeaderboardEntry } from './leaderboard';
 
 export interface HudCallbacks {
   onToggleMute: () => void;
@@ -13,8 +13,10 @@ export class HudOverlay {
   private readonly muteBtn: HTMLButtonElement;
   private readonly timerValue: HTMLElement;
   private readonly timerPod: HTMLElement;
+  private readonly paceTitle: HTMLElement;
   private readonly paceLabel: HTMLElement;
   private readonly paceFill: HTMLElement;
+  private readonly dashFill: HTMLElement;
   private readonly scoreValue: HTMLElement;
   private readonly comboBadge: HTMLElement;
   private readonly bannerSlot: HTMLElement;
@@ -49,6 +51,12 @@ export class HudOverlay {
             <kbd>M</kbd>
           </button>
           <span class="hud-key-hint"><kbd>R</kbd> RESET</span>
+          <div class="hud-dash-meter" aria-label="Phase dash charge">
+            <span class="hud-dash-label">DASH <kbd>SPACE/SHIFT</kbd></span>
+            <div class="hud-dash-track">
+              <div class="hud-dash-fill"></div>
+            </div>
+          </div>
         </div>
       </div>
       <div class="hud-center">
@@ -57,8 +65,8 @@ export class HudOverlay {
         </div>
         <div class="hud-pace">
           <div class="hud-pace-header">
-            <span>YOU vs #1 BOOTH</span>
-            <span class="hud-pace-label">0 / 14,200</span>
+            <span class="hud-pace-title">VAULT RECORD: UNCLAIMED</span>
+            <span class="hud-pace-label">0 PTS</span>
           </div>
           <div class="hud-pace-track">
             <div class="hud-pace-fill"></div>
@@ -80,8 +88,10 @@ export class HudOverlay {
     this.muteBtn = this.topBar.querySelector('.hud-mute-btn')!;
     this.timerValue = this.topBar.querySelector('.hud-timer-value')!;
     this.timerPod = this.topBar.querySelector('.hud-timer-pod')!;
+    this.paceTitle = this.topBar.querySelector('.hud-pace-title')!;
     this.paceLabel = this.topBar.querySelector('.hud-pace-label')!;
     this.paceFill = this.topBar.querySelector('.hud-pace-fill')!;
+    this.dashFill = this.topBar.querySelector('.hud-dash-fill')!;
     this.scoreValue = this.topBar.querySelector('.hud-score-value')!;
     this.comboBadge = this.topBar.querySelector('.hud-combo-badge')!;
 
@@ -111,7 +121,7 @@ export class HudOverlay {
         <ol class="attract-list"></ol>
       </div>
       <div class="attract-cta-wrap">
-        <div class="attract-controls-hint">KEYBOARD REQUIRED</div>
+        <div class="attract-controls-hint">WASD/ARROWS MOVE · SPACE/SHIFT DASH · R RESET · M AUDIO</div>
         <button type="button" class="attract-prompt">PRESS ANY KEY TO BREACH</button>
       </div>
     `;
@@ -149,14 +159,31 @@ export class HudOverlay {
 
     this.scoreValue.textContent = snapshot.bankedScore.toLocaleString('en-US');
 
-    const topScore = Math.max(1, board[0]?.score ?? 14200);
-    const pct = Math.min(100, Math.max(0, (snapshot.bankedScore / topScore) * 100));
-    this.paceFill.style.width = `${pct.toFixed(1)}%`;
-    const leading = snapshot.bankedScore > topScore;
-    this.paceFill.dataset.leading = leading ? 'true' : 'false';
-    this.paceLabel.textContent = leading
-      ? `NEW #1 (+${(snapshot.bankedScore - topScore).toLocaleString('en-US')})`
-      : `${snapshot.bankedScore.toLocaleString('en-US')} / ${topScore.toLocaleString('en-US')}`;
+    const recordScore = board[0]?.score;
+    if (recordScore === undefined) {
+      const liveScore = Math.max(0, snapshot.bankedScore);
+      const target = Math.max(1, liveScore);
+      const pct = Math.min(100, (liveScore / target) * 100);
+      this.paceTitle.textContent = 'VAULT RECORD: UNCLAIMED';
+      this.paceFill.style.width = `${pct.toFixed(1)}%`;
+      this.paceFill.dataset.leading = liveScore > 0 ? 'true' : 'false';
+      this.paceLabel.textContent = `${liveScore.toLocaleString('en-US')} PTS`;
+    } else {
+      const topScore = Math.max(1, recordScore);
+      const pct = Math.min(100, Math.max(0, (snapshot.bankedScore / topScore) * 100));
+      const leading = snapshot.bankedScore > topScore;
+      this.paceTitle.textContent = 'YOU vs #1 BOOTH';
+      this.paceFill.style.width = `${pct.toFixed(1)}%`;
+      this.paceFill.dataset.leading = leading ? 'true' : 'false';
+      this.paceLabel.textContent = leading
+        ? `NEW #1 (+${(snapshot.bankedScore - topScore).toLocaleString('en-US')})`
+        : `${snapshot.bankedScore.toLocaleString('en-US')} / ${topScore.toLocaleString('en-US')}`;
+    }
+
+    const dashCharge = Math.max(0, Math.min(1, snapshot.dashCooldownProgress));
+    this.dashFill.style.width = `${(dashCharge * 100).toFixed(1)}%`;
+    this.dashFill.dataset.ready = dashCharge >= 1 ? 'true' : 'false';
+    this.dashFill.dataset.dashing = snapshot.isDashing ? 'true' : 'false';
 
     this.comboBadge.textContent = `x${snapshot.comboMult}`;
     if (snapshot.comboMult > this.lastCombo) {
@@ -210,7 +237,7 @@ export class HudOverlay {
     this.attractEl.hidden = !isAttract;
     this.attractCta.hidden = !isAttract || sharedResultVisible;
     if (isAttract) {
-      const boardKey = `${snapshot.seedKey}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;
+      const boardKey = `${snapshot.seedKey}:${board.length}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;
       if (boardKey !== this.lastBoardKey) {
         this.lastBoardKey = boardKey;
         this.attractSeed.textContent = snapshot.seedKey;
@@ -221,6 +248,13 @@ export class HudOverlay {
 
   private renderBoardRows(board: readonly LeaderboardEntry[]): void {
     this.attractList.innerHTML = '';
+    if (board.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'attract-empty';
+      empty.textContent = EMPTY_LEADERBOARD_TEXT;
+      this.attractList.appendChild(empty);
+      return;
+    }
     for (let i = 0; i < board.length; i++) {
       const entry = board[i]!;
       const li = document.createElement('li');

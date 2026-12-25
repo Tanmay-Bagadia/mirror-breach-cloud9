@@ -47,3 +47,13 @@
 - **Branch / Commit:** `main` @ `547d3bf`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 37/40 lines
 - **Tests:** Test Files  12 passed (12) | Tests  109 passed (109) | Duration  3.08s (transform 448ms, setup 0ms, collect 1.66s, tests 3.21s, environment 1ms, prepare 368ms)
+
+## Gameplay-Upgrade — 2026-12-25T10:47:09.313Z
+- **Branch / Commit:** `main` @ `4b41702`
+- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 31/40 lines
+- **Tests:** Test Files  12 passed (12) | Tests  117 passed (117) | Duration  3.39s (transform 457ms, setup 0ms, collect 1.65s, tests 3.54s, environment 1ms, prepare 351ms)
+
+## Visual-Overhaul — 2026-12-25T10:55:08.299Z
+- **Branch / Commit:** `main` @ `4b41702`
+- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 32/40 lines
+- **Tests:** Test Files  12 passed (12) | Tests  119 passed (119) | Duration  3.35s (transform 530ms, setup 0ms, collect 1.64s, tests 3.50s, environment 1ms, prepare 357ms)

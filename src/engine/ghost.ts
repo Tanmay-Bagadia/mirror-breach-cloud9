@@ -16,12 +16,14 @@ export interface GhostSample {
 
 export class GhostRecorder {
   private frames: GhostTuple[] = [];
+  private dashFrames: boolean[] = [];
 
   reset(): void {
     this.frames = [];
+    this.dashFrames = [];
   }
 
-  recordTick(tickIndex: number, pos: Vec2, angleDeg: number): void {
+  recordTick(tickIndex: number, pos: Vec2, angleDeg: number, isDashing = false): void {
     if (tickIndex < 0 || tickIndex % GHOST_SAMPLE_STRIDE !== 0) return;
     if (this.frames.length >= MAX_GHOST_FRAMES) return;
 
@@ -29,6 +31,7 @@ export class GhostRecorder {
     const y = Math.round(pos.y);
     const deg = Math.round(normalizeAngleDeg(angleDeg));
     this.frames.push([x === 0 ? 0 : x, y === 0 ? 0 : y, deg === 0 ? 0 : deg]);
+    this.dashFrames.push(Boolean(isDashing));
   }
 
   finalize(roundOrigin: RoundNumber, durationS: number): GhostTrack {
@@ -37,8 +40,30 @@ export class GhostRecorder {
       roundOrigin,
       durationS: safeDuration,
       frames: this.frames.slice(),
+      dashFrames: this.dashFrames.slice(),
     };
   }
+}
+
+export function sampleGhostDashState(track: GhostTrack, elapsedS: number): boolean {
+  const dashFrames = track.dashFrames;
+  const count = track.frames.length;
+  if (!dashFrames || dashFrames.length === 0 || count === 0) return false;
+  if (count === 1 || !Number.isFinite(track.durationS) || track.durationS <= 0 || !Number.isFinite(elapsedS)) {
+    return Boolean(dashFrames[0]);
+  }
+
+  const safeElapsed = Math.max(0, elapsedS);
+  const cycleDurationS = track.durationS * 2;
+  const phaseS = Number.isFinite(cycleDurationS) ? safeElapsed % cycleDurationS : safeElapsed;
+  const reversing = phaseS >= track.durationS;
+  const localT = Math.max(
+    0,
+    Math.min(1, reversing ? 2 - phaseS / track.durationS : phaseS / track.durationS),
+  );
+  const maxIdx = Math.min(count, dashFrames.length) - 1;
+  const idx = Math.max(0, Math.min(maxIdx, Math.round(localT * maxIdx)));
+  return Boolean(dashFrames[idx]);
 }
 
 export function samplePingPongFrame(track: GhostTrack, elapsedS: number): GhostSample {

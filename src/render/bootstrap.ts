@@ -1,6 +1,6 @@
 export const LOGICAL_WIDTH = 1280;
 export const LOGICAL_HEIGHT = 720;
-export const OBSIDIAN_FLOOR = '#070B14';
+export const ALABASTER_FLOOR = '#EFECE6';
 
 export interface CanvasHandle {
   readonly canvas: HTMLCanvasElement;
@@ -39,7 +39,7 @@ export function createCanvasBootstrap(canvas: HTMLCanvasElement): CanvasHandle {
   }
 
   const clear = (): void => {
-    ctx.fillStyle = OBSIDIAN_FLOOR;
+    ctx.fillStyle = ALABASTER_FLOOR;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
   };
 

@@ -1,21 +1,31 @@
 import { generateArena } from './arena';
-import { GhostRecorder, samplePingPongFrame } from './ghost';
+import { GhostRecorder, sampleGhostDashState, samplePingPongFrame } from './ghost';
 import { classifyConeHit, computeRoundScore, movePlayerWithPillars } from './physics';
 import { computeVisibilityCone } from './raycast';
 import { getHourlySeedKey } from './rng';
 import {
+  CLOSE_CALL_COOLDOWN_S,
+  CLOSE_CALL_MIN_PROGRESS,
+  CLOSE_CALL_POINTS,
   CONE_RANGE_PX,
+  DASH_COOLDOWN_S,
+  DASH_DURATION_S,
+  DASH_SPEED_MULT,
   DETONATION_DURATION_S,
   FIXED_DT,
   GHOST_WARMUP_S,
   GRAZE_COOLDOWN_S,
   HITSTOP_S,
+  LOCK_ON_DURATION_S,
+  MAX_COMBO_MULT,
   MAX_FRAME_DT,
+  PHASE_GRAZE_POINTS,
   PLAYER_VISUAL_RADIUS,
   REWIND_DURATION_S,
   ROUND_DURATION_S,
   RUN_HARD_CAP_S,
   SHARD_BONUS_POINTS,
+  SHARD_PICKUP_POINTS,
   TOTAL_ROUNDS,
   VISUAL_CONE_DEG,
   WORLD_HEIGHT,
@@ -220,7 +230,9 @@ interface MutableGhost {
   id: string;
   roundOrigin: RoundNumber;
   pos: Vec2;
+  prevPos: Vec2;
   angleDeg: number;
+  isDashing: boolean;
   warmupRemainingS: number;
   isWarmingUp: boolean;
   grazeCooldownS: number;
@@ -243,6 +255,7 @@ function makeCollectibles(arena: ArenaLayout, round: RoundNumber): MutableCollec
     { id: `r${round}-core`, kind: 'core', pos: arena.coreSpawn, radius: CORE_RADIUS_PX, collected: false },
     { id: `r${round}-shard-0`, kind: 'shard', pos: arena.shardSpawns[0], radius: SHARD_RADIUS_PX, collected: false },
     { id: `r${round}-shard-1`, kind: 'shard', pos: arena.shardSpawns[1], radius: SHARD_RADIUS_PX, collected: false },
+    { id: `r${round}-shard-2`, kind: 'shard', pos: arena.shardSpawns[2], radius: SHARD_RADIUS_PX, collected: false },
   ];
 }
 
@@ -284,12 +297,19 @@ export class MirrorBreachSimulation {
   private comboMult = 1;
   private roundGrazes = 0;
   private roundShards = 0;
+  private roundBonusScore = 0;
   private totalUncollectedShards = 0;
 
   private arena!: ArenaLayout;
   private playerPos: Vec2 = { x: 0, y: 0 };
   private prevPlayerPos: Vec2 = { x: 0, y: 0 };
   private playerAngleDeg = 0;
+  private dashRemainingS = 0;
+  private dashCooldownRemainingS = 0;
+  private dashDir: Vec2 = { x: 1, y: 0 };
+  private phaseGrazeAwardedThisDash = false;
+  private lockOnTimerS = 0;
+  private closeCallCooldownS = 0;
   private coreCollected = false;
   private collectibles: MutableCollectible[] = [];
   private turret!: MutableTurret;
@@ -388,6 +408,11 @@ export class MirrorBreachSimulation {
       rewindProgress: this.rewindProgress,
       rewindPath: this.rewindPath,
       detonationProgress: this.detonationProgress,
+      isDashing: this.dashRemainingS > EPS,
+      dashDir: this.dashDir,
+      dashCooldownRemainingS: this.dashCooldownRemainingS,
+      dashCooldownProgress: Math.max(0, Math.min(1, 1 - this.dashCooldownRemainingS / DASH_COOLDOWN_S)),
+      lockOnProgress: Math.max(0, Math.min(1, this.lockOnTimerS / LOCK_ON_DURATION_S)),
       bannerText: this.bannerText,
       demoWaypoints:
         this.isAttract && this.demoWaypoints.length > 0 ? this.demoWaypoints.slice() : undefined,
@@ -428,6 +453,13 @@ export class MirrorBreachSimulation {
     this.roundTickIndex = 0;
     this.roundGrazes = 0;
     this.roundShards = 0;
+    this.roundBonusScore = 0;
+    this.dashRemainingS = 0;
+    this.dashCooldownRemainingS = 0;
+    this.dashDir = { x: 1, y: 0 };
+    this.phaseGrazeAwardedThisDash = false;
+    this.lockOnTimerS = 0;
+    this.closeCallCooldownS = 0;
     this.coreCollected = false;
     this.ghostLiveEmitted = false;
     this.recorder.reset();
@@ -451,7 +483,9 @@ export class MirrorBreachSimulation {
         id: `ghost-${track.roundOrigin}`,
         roundOrigin: track.roundOrigin,
         pos: sample.pos,
+        prevPos: sample.pos,
         angleDeg: sample.angleDeg,
+        isDashing: sampleGhostDashState(track, 0),
         warmupRemainingS: GHOST_WARMUP_S,
         isWarmingUp: true,
         grazeCooldownS: 0,
@@ -633,17 +667,36 @@ export class MirrorBreachSimulation {
       this.bannerText = null;
     }
 
+    this.closeCallCooldownS = Math.max(0, this.closeCallCooldownS - FIXED_DT);
+    if (input.dash && this.dashRemainingS <= EPS && this.dashCooldownRemainingS <= EPS) {
+      const rawX = Number.isFinite(input.moveX) ? input.moveX : 0;
+      const rawY = Number.isFinite(input.moveY) ? input.moveY : 0;
+      const mag = Math.hypot(rawX, rawY);
+      if (mag > 1e-4) {
+        this.dashDir = { x: rawX / mag, y: rawY / mag };
+      } else {
+        const rad = (this.playerAngleDeg * Math.PI) / 180;
+        this.dashDir = { x: Math.cos(rad), y: Math.sin(rad) };
+      }
+      this.dashRemainingS = DASH_DURATION_S;
+      this.dashCooldownRemainingS = DASH_COOLDOWN_S;
+      this.phaseGrazeAwardedThisDash = false;
+      this.events.push({ type: 'dash_start', pos: this.playerPos, dir: this.dashDir });
+    }
+
+    const dashingThisTick = this.dashRemainingS > EPS;
     const moved = movePlayerWithPillars(
       this.playerPos,
-      input,
+      dashingThisTick ? { moveX: this.dashDir.x, moveY: this.dashDir.y } : input,
       FIXED_DT,
       this.arena.pillars,
       this.playerAngleDeg,
+      dashingThisTick ? DASH_SPEED_MULT : 1,
     );
     this.playerPos = moved.pos;
     this.playerAngleDeg = moved.angleDeg;
 
-    this.recorder.recordTick(this.roundTickIndex, this.playerPos, this.playerAngleDeg);
+    this.recorder.recordTick(this.roundTickIndex, this.playerPos, this.playerAngleDeg, dashingThisTick);
     this.roundTickIndex++;
 
     this.updateTurret();
@@ -659,13 +712,22 @@ export class MirrorBreachSimulation {
     }
 
     if (this.coreCollected && this.distanceTo(this.arena.exit) <= EXIT_RADIUS_PX) {
+      if (dashingThisTick) {
+        this.dashRemainingS = Math.max(0, this.dashRemainingS - FIXED_DT);
+      }
+      this.dashCooldownRemainingS = Math.max(0, this.dashCooldownRemainingS - FIXED_DT);
       this.completeRound();
       return;
     }
 
-    if (this.checkConeHazards()) {
+    if (this.checkConeHazards(dashingThisTick)) {
       return;
     }
+
+    if (dashingThisTick) {
+      this.dashRemainingS = Math.max(0, this.dashRemainingS - FIXED_DT);
+    }
+    this.dashCooldownRemainingS = Math.max(0, this.dashCooldownRemainingS - FIXED_DT);
 
     if (this.roundTimeRemainingS <= 0) {
       this.failRound(`TIME EXPIRED — ROUND ${this.round}`);
@@ -695,8 +757,10 @@ export class MirrorBreachSimulation {
       if (ghost.isWarmingUp) anyWarmingBefore = true;
 
       const sample = samplePingPongFrame(track, this.roundElapsedS);
+      ghost.prevPos = ghost.pos;
       ghost.pos = sample.pos;
       ghost.angleDeg = sample.angleDeg;
+      ghost.isDashing = sampleGhostDashState(track, this.roundElapsedS);
       ghost.warmupRemainingS = Math.max(0, GHOST_WARMUP_S - this.roundElapsedS);
       ghost.isWarmingUp = this.roundElapsedS + EPS < GHOST_WARMUP_S;
       ghost.grazeCooldownS = Math.max(0, ghost.grazeCooldownS - FIXED_DT);
@@ -737,9 +801,12 @@ export class MirrorBreachSimulation {
         }
         this.events.push({ type: 'core_pickup', pos: item.pos, combo: this.comboMult });
       } else {
-        this.comboMult += 1;
+        const points = SHARD_PICKUP_POINTS * this.comboMult;
+        this.bankedScore += points;
+        this.roundBonusScore += points;
+        this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
         this.roundShards += 1;
-        this.events.push({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult });
+        this.events.push({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult, points });
       }
     }
   }
@@ -752,21 +819,22 @@ export class MirrorBreachSimulation {
     const uncollectedInRound = this.collectibles.filter((c) => c.kind === 'shard' && !c.collected).length;
     this.totalUncollectedShards += uncollectedInRound;
 
-    const bankedPoints = computeRoundScore(this.comboMult, this.roundTimeRemainingS);
-    this.bankedScore += bankedPoints;
+    const clearPoints = computeRoundScore(this.comboMult, this.roundTimeRemainingS);
+    this.bankedScore += clearPoints;
+    const roundTotalPoints = clearPoints + this.roundBonusScore;
     this.history.push({
       round: this.round,
       cleared: true,
       secondsRemaining: this.roundTimeRemainingS,
       grazes: this.roundGrazes,
       shardsCollected: this.roundShards,
-      bankedScore: bankedPoints,
+      bankedScore: roundTotalPoints,
     });
 
     this.events.push({
       type: 'round_clear',
       round: this.round,
-      bankedPoints,
+      bankedPoints: roundTotalPoints,
       secondsLeft: this.roundTimeRemainingS,
     });
 
@@ -777,7 +845,38 @@ export class MirrorBreachSimulation {
     this.phase = 'hitstop';
   }
 
-  private checkConeHazards(): boolean {
+  private checkConeHazards(dashingThisTick: boolean): boolean {
+    if (dashingThisTick) {
+      this.lockOnTimerS = 0;
+      if (!this.phaseGrazeAwardedThisDash) {
+        for (const ghost of this.activeGhosts) {
+          if (ghost.isWarmingUp) continue;
+          const hit = classifyConeHit(
+            ghost.pos,
+            ghost.angleDeg,
+            CONE_RANGE_PX,
+            this.playerPos,
+            this.arena.pillars,
+          );
+          if (hit !== 'none') {
+            const points = PHASE_GRAZE_POINTS * this.comboMult;
+            this.bankedScore += points;
+            this.roundBonusScore += points;
+            this.phaseGrazeAwardedThisDash = true;
+            this.events.push({
+              type: 'phase_graze',
+              sourceId: ghost.id,
+              pos: this.playerPos,
+              points,
+              combo: this.comboMult,
+            });
+            break;
+          }
+        }
+      }
+      return false;
+    }
+
     const turretHit = classifyConeHit(
       this.turret.pos,
       this.turret.angleDeg,
@@ -785,10 +884,7 @@ export class MirrorBreachSimulation {
       this.playerPos,
       this.arena.pillars,
     );
-    if (turretHit === 'lethal') {
-      this.failRound(`CAUGHT IN ROUND ${this.round}`);
-      return true;
-    }
+    let inLethalCone = turretHit === 'lethal';
 
     const grazeSources: { id: string; ref: { grazeCooldownS: number } }[] = [];
     if (turretHit === 'graze') {
@@ -805,18 +901,40 @@ export class MirrorBreachSimulation {
         this.arena.pillars,
       );
       if (hit === 'lethal') {
+        inLethalCone = true;
+      } else if (hit === 'graze') {
+        grazeSources.push({ id: ghost.id, ref: ghost });
+      }
+    }
+
+    if (inLethalCone) {
+      this.lockOnTimerS = Math.min(LOCK_ON_DURATION_S, this.lockOnTimerS + FIXED_DT);
+      if (this.lockOnTimerS + EPS >= LOCK_ON_DURATION_S) {
+        this.lockOnTimerS = LOCK_ON_DURATION_S;
         this.failRound(`CAUGHT IN ROUND ${this.round}`);
         return true;
       }
-      if (hit === 'graze') {
-        grazeSources.push({ id: ghost.id, ref: ghost });
+    } else {
+      const prevProgress = this.lockOnTimerS / LOCK_ON_DURATION_S;
+      if (prevProgress + EPS >= CLOSE_CALL_MIN_PROGRESS && this.closeCallCooldownS <= 0) {
+        const points = CLOSE_CALL_POINTS * this.comboMult;
+        this.bankedScore += points;
+        this.roundBonusScore += points;
+        this.closeCallCooldownS = CLOSE_CALL_COOLDOWN_S;
+        this.events.push({
+          type: 'close_call',
+          pos: this.playerPos,
+          points,
+          combo: this.comboMult,
+        });
       }
+      this.lockOnTimerS = 0;
     }
 
     for (const src of grazeSources) {
       if (src.ref.grazeCooldownS <= 0) {
         src.ref.grazeCooldownS = GRAZE_COOLDOWN_S;
-        this.comboMult += 1;
+        this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
         this.roundGrazes += 1;
         this.events.push({
           type: 'graze',
@@ -838,7 +956,7 @@ export class MirrorBreachSimulation {
       secondsRemaining: this.roundTimeRemainingS,
       grazes: this.roundGrazes,
       shardsCollected: this.roundShards,
-      bankedScore: 0,
+      bankedScore: this.roundBonusScore,
     });
 
     if (this.isAttract) {

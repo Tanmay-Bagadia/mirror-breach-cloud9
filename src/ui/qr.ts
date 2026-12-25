@@ -452,8 +452,8 @@ export const DEFAULT_QR_TARGET_PX = 212;
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
   text: string,
-  fg = '#070B14',
-  bg = '#F8FAFC',
+  fg = '#14171D',
+  bg = '#FFFFFF',
   quietZoneModules = 4,
   targetSizePx = DEFAULT_QR_TARGET_PX,
 ): boolean[][] {

@@ -124,6 +124,51 @@ function findFallbackPoint(
   throw new Error('No valid fallback spawn point for curated arena template');
 }
 
+function sampleSightlinePoint(
+  rng: () => number,
+  pillars: readonly Rect[],
+  minClearance: number,
+  avoidPoints: readonly { pos: Vec2; minDist: number }[],
+  fallback: Vec2,
+): Vec2 {
+  const isValid = (candidate: Vec2): boolean => {
+    if (
+      candidate.x < INNER_MIN_X ||
+      candidate.x > INNER_MAX_X ||
+      candidate.y < INNER_MIN_Y ||
+      candidate.y > INNER_MAX_Y
+    ) {
+      return false;
+    }
+    if (!isPointClear(candidate, pillars, minClearance)) return false;
+    for (const avoid of avoidPoints) {
+      if (dist(candidate, avoid.pos) < avoid.minDist) return false;
+    }
+    return true;
+  };
+
+  for (let i = 0; i < 64; i++) {
+    const pillar = pillars[Math.floor(rng() * pillars.length)]!;
+    const offset = 40 + rng() * 28;
+    const face = Math.floor(rng() * 4);
+    const t = rng();
+    const raw: Vec2 =
+      face === 0
+        ? { x: pillar.x - offset, y: pillar.y + t * pillar.h }
+        : face === 1
+          ? { x: pillar.x + pillar.w + offset, y: pillar.y + t * pillar.h }
+          : face === 2
+            ? { x: pillar.x + t * pillar.w, y: pillar.y - offset }
+            : { x: pillar.x + t * pillar.w, y: pillar.y + pillar.h + offset };
+    const candidate: Vec2 = { x: Math.round(raw.x), y: Math.round(raw.y) };
+    if (dist(candidate, TURRET_CENTER) <= 340 && isValid(candidate)) {
+      return candidate;
+    }
+  }
+
+  return sampleInteriorPoint(rng, pillars, minClearance, avoidPoints, fallback);
+}
+
 export function isArenaReachable(layout: ArenaLayout, clearancePx = 18): boolean {
   const cols = Math.ceil(WORLD_WIDTH / BFS_CELL_PX);
   const rows = Math.ceil(WORLD_HEIGHT / BFS_CELL_PX);
@@ -154,6 +199,7 @@ export function isArenaReachable(layout: ArenaLayout, clearancePx = 18): boolean
     layout.coreSpawn,
     layout.shardSpawns[0],
     layout.shardSpawns[1],
+    layout.shardSpawns[2],
     layout.exit,
   ];
   const targetIndices: number[] = [];
@@ -218,27 +264,46 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
       { x: 640, y: 265 },
     );
 
-    const shardA = sampleInteriorPoint(
+    const shardA = sampleSightlinePoint(
       roundRng,
       pillars,
       32,
       [
         { pos: TURRET_CENTER, minDist: 100 },
-        { pos: coreSpawn, minDist: 120 },
+        { pos: spawn, minDist: 120 },
+        { pos: exit, minDist: 120 },
+        { pos: coreSpawn, minDist: 100 },
       ],
       { x: 460, y: 360 },
     );
 
-    const shardB = sampleInteriorPoint(
+    const shardB = sampleSightlinePoint(
       roundRng,
       pillars,
       32,
       [
         { pos: TURRET_CENTER, minDist: 100 },
-        { pos: coreSpawn, minDist: 120 },
-        { pos: shardA, minDist: 150 },
+        { pos: spawn, minDist: 120 },
+        { pos: exit, minDist: 120 },
+        { pos: coreSpawn, minDist: 100 },
+        { pos: shardA, minDist: 110 },
       ],
       { x: 820, y: 360 },
+    );
+
+    const shardC = sampleSightlinePoint(
+      roundRng,
+      pillars,
+      32,
+      [
+        { pos: TURRET_CENTER, minDist: 100 },
+        { pos: spawn, minDist: 120 },
+        { pos: exit, minDist: 120 },
+        { pos: coreSpawn, minDist: 100 },
+        { pos: shardA, minDist: 110 },
+        { pos: shardB, minDist: 110 },
+      ],
+      { x: 640, y: 540 },
     );
 
     const layout: ArenaLayout = {
@@ -248,7 +313,7 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
       exit,
       pillars,
       coreSpawn,
-      shardSpawns: [shardA, shardB],
+      shardSpawns: [shardA, shardB, shardC],
       turretOrigin: TURRET_CENTER,
       turretSweepCenterDeg,
     };
@@ -265,12 +330,24 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
   ]);
   const shardA = findFallbackPoint(pillars, 32, [
     { pos: TURRET_CENTER, minDist: 100 },
-    { pos: coreSpawn, minDist: 120 },
+    { pos: spawn, minDist: 120 },
+    { pos: exit, minDist: 120 },
+    { pos: coreSpawn, minDist: 100 },
   ]);
   const shardB = findFallbackPoint(pillars, 32, [
     { pos: TURRET_CENTER, minDist: 100 },
-    { pos: coreSpawn, minDist: 120 },
-    { pos: shardA, minDist: 150 },
+    { pos: spawn, minDist: 120 },
+    { pos: exit, minDist: 120 },
+    { pos: coreSpawn, minDist: 100 },
+    { pos: shardA, minDist: 110 },
+  ]);
+  const shardC = findFallbackPoint(pillars, 32, [
+    { pos: TURRET_CENTER, minDist: 100 },
+    { pos: spawn, minDist: 120 },
+    { pos: exit, minDist: 120 },
+    { pos: coreSpawn, minDist: 100 },
+    { pos: shardA, minDist: 110 },
+    { pos: shardB, minDist: 110 },
   ]);
   const fallback: ArenaLayout = {
     seedKey,
@@ -279,7 +356,7 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
     exit,
     pillars,
     coreSpawn,
-    shardSpawns: [shardA, shardB],
+    shardSpawns: [shardA, shardB, shardC],
     turretOrigin: TURRET_CENTER,
     turretSweepCenterDeg,
   };
