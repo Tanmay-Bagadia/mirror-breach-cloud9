@@ -1,9 +1,9 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Milestone 1 — Vite + Strict TS + Vitest Scaffold + Relay CI
-- **Next Milestone:** Milestone 2 — Headless Engine (types, RNG, arena, 2D ray-cast, 30Hz ghosts, 120Hz sim)
-- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 1/1 passing (`tests/smoke.test.ts`) | `vite build` PASS
+- **Last Completed Milestone:** Milestone 1 — verified and pushed (Vite + Strict TS + Vitest Scaffold + Relay CI)
+- **Next Milestone:** Milestone 2 — Headless Engine (`src/engine/`: types, RNG, arena, 2D ray-cast, 30Hz ghosts, 120Hz sim)
+- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 2 files / 6 tests PASS | `vite build` PASS
 
 ## Model Routing & Discipline Rules (Helium-First — No Neon, Zero Flash)
 - **Helium (xhigh):** Milestone 2 (engine, 2D ray-cast, 30Hz ghosts, TDD first), Milestone 3 initial visual-match pass.
@@ -15,10 +15,10 @@
 - **Config & CI:** `package.json`, `package-lock.json`, `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`), `vitest.config.ts`, `.github/workflows/ci.yml`, `.gitignore` (`docs/REVIEW_PACKET.md`)
 - **Relay & Logs:** `scripts/relay.mjs` (`npm run relay`), `docs/AI_SHOWCASE.md` (`--log M1`), `docs/REVIEW_PACKET.md` (gitignored, <= 60 lines)
 - **App Skeleton:** `index.html`, `src/styles.css`, `src/main.ts`, `src/render/bootstrap.ts` (`1280×720` DPR canvas on `#070B14`)
-- **Empty Module Dirs & Smoke Test:** `src/engine/`, `src/audio/`, `src/ui/`, `tests/smoke.test.ts` (1 passed)
+- **Empty Module Dirs & Tests:** `src/engine/`, `src/audio/`, `src/ui/`, `tests/smoke.test.ts` (1) and `tests/render-invariants.test.ts` (5)
 
 ## Locked Invariants & Gates (`npm run relay`)
-- Zero DOM/Canvas/Audio globals inside `src/engine/`; zero `ctx.shadowBlur` in `src/render/` (enforced by `relay.mjs`).
+- Zero DOM/Canvas/Audio globals inside `src/engine/`; zero `shadowBlur` access in `src/render/` (AST Vitest guard; relay has a literal text check).
 - `docs/HANDOFF.md` <= 40 lines (enforced by `relay.mjs`); `docs/REVIEW_PACKET.md` <= 60 lines.
 - Follow `docs/COMMIT_RULES.md`; keep `docs/AI_SHOWCASE.md`, `.agents/skills/`, `LICENSE` tracked.
 - `30Hz` recording (`GHOST_SAMPLE_STRIDE=4`, `<= 451` frames/round); `42°` lethal core inside `60°` occluded cone; `1.2s` warm-up.

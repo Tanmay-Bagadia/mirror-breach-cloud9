@@ -1,0 +1,81 @@
+import * as ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+// Node type declarations are not a project dependency; Vitest runs this in Node.
+// @ts-expect-error Node built-in types are intentionally not installed.
+import * as nodeFs from 'node:fs';
+
+interface DirectoryEntry {
+  readonly name: string;
+  isDirectory: () => boolean;
+  isFile: () => boolean;
+}
+
+interface NodeFileSystem {
+  readdirSync: (dir: URL, options: { withFileTypes: true }) => DirectoryEntry[];
+  readFileSync: (file: URL, encoding: 'utf8') => string;
+}
+
+const { readdirSync, readFileSync } = nodeFs as unknown as NodeFileSystem;
+const RENDER_DIR = new URL('../src/render/', import.meta.url);
+
+function collectTypeScriptFiles(dir: URL): URL[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const entryUrl = new URL(
+      `${encodeURIComponent(entry.name)}${entry.isDirectory() ? '/' : ''}`,
+      dir,
+    );
+    if (entry.isDirectory()) return collectTypeScriptFiles(entryUrl);
+    return entry.isFile() && /\.tsx?$/.test(entry.name) ? [entryUrl] : [];
+  });
+}
+
+function hasShadowBlurAccess(source: string, fileName = 'render.ts'): boolean {
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  let found = false;
+
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isPropertyAccessExpression(node) && node.name.text === 'shadowBlur') ||
+      (ts.isElementAccessExpression(node) &&
+        node.argumentExpression !== undefined &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        node.argumentExpression.text === 'shadowBlur')
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
+  return found;
+}
+
+describe('render invariants', () => {
+  it.each([
+    ['renamed context', 'renderer.shadowBlur = 0;'],
+    ['whitespace around property access', 'renderer . shadowBlur = 0;'],
+    ['bracket property access', "renderer['shadowBlur'] = 0;"],
+  ])('detects shadowBlur access with %s', (_description, source) => {
+    expect(hasShadowBlurAccess(source)).toBe(true);
+  });
+
+  it('ignores comments and string literals', () => {
+    expect(hasShadowBlurAccess("// renderer.shadowBlur\nconst label = 'renderer.shadowBlur';")).toBe(false);
+  });
+
+  it('keeps shadowBlur out of render source', () => {
+    const violations = collectTypeScriptFiles(RENDER_DIR)
+      .filter((fileUrl) => hasShadowBlurAccess(readFileSync(fileUrl, 'utf8'), fileUrl.href))
+      .map((fileUrl) => fileUrl.href);
+
+    expect(violations).toEqual([]);
+  });
+});
