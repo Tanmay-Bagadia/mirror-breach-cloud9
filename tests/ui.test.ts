@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EngineSnapshot, RoundHistoryEntry } from '../src/engine/types';
 import { generateArena } from '../src/engine/arena';
 import {
@@ -250,6 +250,24 @@ describe('booth leaderboard & share helpers', () => {
     expect(parsed.searchParams.get('score')).toBe('14200');
     expect(parsed.searchParams.get('rounds')).toBe('4');
     expect(parsed.searchParams.get('grazes')).toBe('6');
+  });
+
+  it('keeps elapsed summary atomic and marks per-round seconds left', () => {
+    const history: RoundHistoryEntry[] = [
+      { round: 1, cleared: false, secondsRemaining: 10.4, grazes: 0, shardsCollected: 0, bankedScore: 0 },
+    ];
+    const grid = formatRunStoryGrid(history, '2026-12-25-09', 4320, 4.6, 'CAUGHT');
+    const lines = grid.split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toMatch(/\(4\.6s \/ ⚡0\)$/);
+    expect(lines[1]).toBe('R1 🟥 ◇ ⚡0 10.4s left');
+    expect(lines.slice(2)).toEqual(['R2 ⬛ -- · --', 'R3 ⬛ -- · --', 'R4 ⬛ -- · --']);
+    expect(formatRunStoryGrid(
+      [{ ...history[0]!, secondsRemaining: 0 }], '2026-12-25-09', 4320, 4.6, 'CAUGHT',
+    ).split('\n')[1]).toBe('R1 🟥 ◇ ⚡0 0.0s left');
+    expect(formatRunStoryGrid(
+      [{ ...history[0]!, secondsRemaining: -3 }], '2026-12-25-09', 4320, 4.6, 'CAUGHT',
+    ).split('\n')[1]).toBe('R1 🟥 ◇ ⚡0 0.0s left');
   });
 
   it.each(['CLEAR', 'TIME EXPIRED', 'TIME CAP', 'CAUGHT'] as const)(
@@ -579,7 +597,28 @@ describe('shared result parsing, share base resolution, and inactivity tracker',
     expect(resolveShareBaseUrl('http://localhost:5173/', 'http://127.0.0.1:5173/')).toBeNull();
   });
 
-  it('expires abandoned initials after monotonic 12s inactivity while honoring real activity and exemptions', () => {
+  it('rejects private share bases but keeps public subpaths', () => {
+    for (const host of [
+      '10.0.0.2',
+      '172.16.1.1',
+      '172.31.255.254',
+      '192.168.1.9',
+      '169.254.1.2',
+      '[fd00::1]',
+      '[fe80::1]',
+    ]) {
+      expect(resolveShareBaseUrl(`https://${host}/mirror-breach/`)).toBeNull();
+    }
+    expect(resolveShareBaseUrl('https://172.15.1.1/mirror-breach/')).toBe('https://172.15.1.1/mirror-breach/');
+    expect(resolveShareBaseUrl('https://172.32.1.1/mirror-breach/')).toBe('https://172.32.1.1/mirror-breach/');
+    expect(resolveShareBaseUrl('http://localhost:5173/', 'https://example.github.io/mirror-breach-cloud9/'))
+      .toBe('https://example.github.io/mirror-breach-cloud9/');
+    expect(resolveShareBaseUrl('https://public.example/', 'https://192.168.1.9/mirror-breach/')).toBeNull();
+    expect(resolveShareBaseUrl('https://example.github.io/mirror-breach-cloud9/?old=1#hash'))
+      .toBe('https://example.github.io/mirror-breach-cloud9/');
+  });
+
+  it('uses the 12s default inactivity boundary and honors activity/exemptions', () => {
     const tracker = new InactivityTracker(12_000, 0);
     // Real keystrokes extend deadline (t=0 -> t=11s -> t=22s)
     tracker.touch(11_000);
@@ -602,6 +641,24 @@ describe('shared result parsing, share base resolution, and inactivity tracker',
     expect(tracker.isExpired(31_999, false)).toBe(false);
     expect(tracker.isExpired(32_000, false)).toBe(true);
   });
+
+  it('uses a 40s override without changing the 12s default', () => {
+    const tracker = new InactivityTracker(12_000, 0);
+    expect(tracker.isExpired(39_999, false, 40_000)).toBe(false);
+    expect(tracker.isExpired(40_000, false, 40_000)).toBe(true);
+
+    tracker.touch(11_000);
+    expect(tracker.isExpired(50_999, false, 40_000)).toBe(false);
+    expect(tracker.isExpired(51_000, false, 40_000)).toBe(true);
+
+    expect(tracker.isExpired(60_000, true, 40_000)).toBe(false);
+    expect(tracker.isExpired(99_999, false, 40_000)).toBe(false);
+    expect(tracker.isExpired(100_000, false, 40_000)).toBe(true);
+
+    tracker.reset(0);
+    expect(tracker.isExpired(11_999, false)).toBe(false);
+    expect(tracker.isExpired(12_000, false)).toBe(true);
+  });
 });
 
 interface FakeElement {
@@ -614,6 +671,8 @@ interface FakeElement {
   dataset: Record<string, string>;
   style: Record<string, string>;
   children: FakeElement[];
+  parentNode: FakeElement | null;
+  _textContent: string;
   width: number;
   height: number;
   offsetWidth: number;
@@ -631,9 +690,11 @@ interface FakeElement {
   addEventListener: (type: string, cb: (ev: unknown) => void) => void;
   dispatch: (type: string, ev?: Record<string, unknown>) => void;
   setAttribute: (k: string, v: string) => void;
+  removeChild: (child: FakeElement) => FakeElement;
   querySelector: (selector: string) => FakeElement | null;
   focus: () => void;
   blur: () => void;
+  select: () => void;
   getContext: (kind: string) => unknown;
 }
 
@@ -644,6 +705,8 @@ function makeFakeDom() {
   let fillRectCalls: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
   let clearRectCalls = 0;
   let ctxAvailable = true;
+  let execCommandResult = false;
+  let selectedText = '';
 
   const makeEl = (tagName: string, className = ''): FakeElement => {
     const cls = new Set(className.split(/\s+/).filter(Boolean));
@@ -654,10 +717,18 @@ function makeFakeDom() {
       hidden: false,
       disabled: false,
       value: '',
-      textContent: '',
+      _textContent: '',
+      get textContent() {
+        return el.children.length ? el.children.map((child) => child.textContent).join('') : el._textContent;
+      },
+      set textContent(value: string) {
+        el._textContent = value;
+        el.children = [];
+      },
       dataset: {},
       style: {},
       children: [],
+      parentNode: null,
       width: 212,
       height: 212,
       offsetWidth: 0,
@@ -671,8 +742,10 @@ function makeFakeDom() {
         el._innerHTML = val;
         if (val === '') {
           el.children = [];
+          el._textContent = '';
           return;
         }
+        el._textContent = '';
         const re = /class="([^"]+)"/g;
         let match: RegExpExecArray | null;
         while ((match = re.exec(val)) !== null) {
@@ -693,6 +766,7 @@ function makeFakeDom() {
       },
       appendChild: (child: FakeElement) => {
         el.children.push(child);
+        child.parentNode = el;
         for (const n of child.className.split(/\s+/).filter(Boolean)) {
           byClass.set(`.${n}`, child);
         }
@@ -712,6 +786,11 @@ function makeFakeDom() {
         }
       },
       setAttribute: () => {},
+      removeChild: (child: FakeElement) => {
+        el.children = el.children.filter((item) => item !== child);
+        child.parentNode = null;
+        return child;
+      },
       querySelector: (selector: string) => byClass.get(selector) ?? null,
       focus: () => {
         el.focused = true;
@@ -720,6 +799,10 @@ function makeFakeDom() {
       blur: () => {
         el.focused = false;
         if (activeElement === el) activeElement = null;
+      },
+      select: () => {
+        selectedText = el.value;
+        el.focus();
       },
       getContext: () => {
         if (!ctxAvailable) return null;
@@ -739,8 +822,16 @@ function makeFakeDom() {
     return el;
   };
 
+  const body = makeEl('body');
   const doc = {
+    body,
     createElement: (tag: string) => makeEl(tag),
+    createTextNode: (text: string) => {
+      const node = makeEl('#text');
+      node.textContent = text;
+      return node;
+    },
+    execCommand: () => execCommandResult,
     get activeElement() {
       return activeElement;
     },
@@ -759,6 +850,9 @@ function makeFakeDom() {
       ctxAvailable = ok;
     },
     getActive: () => activeElement,
+    getBodyChildren: () => body.children,
+    getSelectedText: () => selectedText,
+    setExecCommandResult: (value: boolean) => { execCommandResult = value; },
   };
 }
 
@@ -866,31 +960,375 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     const prevWindow = (globalThis as { window?: unknown }).window;
     (globalThis as { document?: unknown }).document = dom.doc;
     try {
+      let restricted = true;
+      const mediaListeners: Array<() => void> = [];
+      const media = {
+        get matches() { return restricted; },
+        addEventListener: (type: string, listener: () => void) => {
+          if (type === 'change') mediaListeners.push(listener);
+        },
+      };
+      (globalThis as { window?: unknown }).window = {
+        location: { href: 'https://mirror-breach.app/' },
+        matchMedia: (query: string) => query === '(pointer: coarse), (max-width: 640px)' ? media : { matches: false },
+      };
       const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
         onRetry: () => {},
         onLeaderboardUpdated: () => {},
       });
       const layout = dom.byClass.get('.proof-card')!;
       const playNote = dom.byClass.get('.proof-play-note');
-      let coarsePointer = false;
-      (globalThis as { window?: unknown }).window = {
-        location: { href: 'https://mirror-breach.app/' },
-        matchMedia: (query: string) => ({ matches: coarsePointer && query === '(pointer: coarse)' }),
-      };
+      const retryBtn = dom.byClass.get('.proof-retry-btn')!;
       card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
       expect(layout.classList.contains('proof-card--shared')).toBe(true);
       expect(playNote).toBeDefined();
-      expect(playNote?.hidden).toBe(true);
-      coarsePointer = true;
-      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
       expect(playNote?.textContent).toContain('desktop or booth keyboard');
       expect(playNote?.hidden).toBe(false);
+      expect(retryBtn.hidden).toBe(true);
+      expect(retryBtn.disabled).toBe(true);
+
+      restricted = false;
+      for (const listener of mediaListeners) listener();
+      expect(playNote?.hidden).toBe(true);
+      expect(retryBtn.hidden).toBe(false);
+      expect(retryBtn.disabled).toBe(false);
+      expect(retryBtn.innerHTML).toBe('PLAY NOW');
+
       card.show(makeSnapshot({}), []);
       expect(layout.classList.contains('proof-card--shared')).toBe(false);
       expect(playNote?.hidden).toBe(true);
+      expect(retryBtn.hidden).toBe(false);
+      expect(retryBtn.disabled).toBe(false);
+      expect(retryBtn.innerHTML).toContain('RETRY');
     } finally {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWindow;
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('copies the exact QR payload and keeps story copy independent', async () => {
+    const dom = makeFakeDom();
+    vi.useFakeTimers();
+    const writes: string[] = [];
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        writeText: async (text: string) => { writes.push(text); },
+      },
+    });
+    vi.stubGlobal('window', {
+      location: { href: 'https://tanmay-bagadia.github.io/mirror-breach-cloud9/' },
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      setTimeout: (callback: TimerHandler, delay?: number) => globalThis.setTimeout(callback, delay) as unknown as number,
+      clearTimeout: (timerId: number) => globalThis.clearTimeout(timerId),
+    });
+    const qr = await import('../src/ui/qr');
+    const drawSpy = vi.spyOn(qr, 'drawQrToCanvas');
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      card.show(makeSnapshot({ bankedScore: 4320 }), []);
+      const linkButton = dom.byClass.get('.proof-copy-link-btn');
+      expect(linkButton).toBeDefined();
+      if (!linkButton) return;
+
+      const expectedUrl =
+        'https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-09&score=4320&rounds=1&grazes=1';
+      expect(dom.byClass.get('.proof-qr-meta')?.textContent).toBe('SCAN  •  2026-12-25-09');
+      expect(drawSpy.mock.calls[0]?.[1]).toBe(expectedUrl);
+      expect(linkButton.hidden).toBe(false);
+      expect(linkButton.disabled).toBe(false);
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writes).toEqual([expectedUrl]);
+      expect(linkButton.textContent).toBe('COPIED');
+
+      const input = dom.byClass.get('.proof-initials-input')!;
+      input.value = 'AB1';
+      dom.byClass.get('.proof-save-btn')!.dispatch('click');
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writes).toEqual([expectedUrl, expectedUrl]);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+
+      const storyText = dom.byClass.get('.proof-story')!.textContent;
+      expect(storyText.split('\n')).toHaveLength(5);
+      vi.advanceTimersByTime(500);
+      dom.byClass.get('.proof-copy-btn')!.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writes[2]).toBe(storyText);
+      expect(writes[2]).not.toBe(expectedUrl);
+      vi.advanceTimersByTime(1300);
+      expect(linkButton.textContent).toBe('COPY LINK');
+      expect(dom.byClass.get('.proof-copy-btn')?.textContent).toBe('COPIED');
+      vi.advanceTimersByTime(500);
+      expect(dom.byClass.get('.proof-copy-btn')?.textContent).toBe('COPY');
+    } finally {
+      drawSpy.mockRestore();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never copies stale links after suppression or a card transition', async () => {
+    const dom = makeFakeDom();
+    vi.useFakeTimers();
+    vi.stubEnv('VITE_SHARE_BASE_URL', '');
+    const writes: string[] = [];
+    let deferWrite = false;
+    const pendingWrite: { resolve?: () => void } = {};
+    const location = { href: 'http://localhost:5173/' };
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        writeText: (text: string) => {
+          writes.push(text);
+          return deferWrite ? new Promise<void>((resolve) => { pendingWrite.resolve = resolve; }) : Promise.resolve();
+        },
+      },
+    });
+    vi.stubGlobal('window', {
+      location,
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      setTimeout: (callback: TimerHandler, delay?: number) => globalThis.setTimeout(callback, delay) as unknown as number,
+      clearTimeout: (timerId: number) => globalThis.clearTimeout(timerId),
+    });
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      const linkButton = dom.byClass.get('.proof-copy-link-btn');
+      expect(linkButton).toBeDefined();
+      if (!linkButton) return;
+      const qrCanvas = dom.byClass.get('.proof-qr-canvas')!;
+      const qrMeta = dom.byClass.get('.proof-qr-meta')!;
+
+      card.show(makeSnapshot({}), []);
+      expect(linkButton.hidden).toBe(true);
+      expect(linkButton.disabled).toBe(true);
+      expect(qrCanvas.hidden).toBe(true);
+      expect(qrMeta.textContent).toBe('SET SHARE URL TO ENABLE SHARING');
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      expect(writes).toEqual([]);
+
+      location.href = 'http://192.168.1.9:5173/';
+      card.show(makeSnapshot({}), []);
+      expect(linkButton.hidden).toBe(true);
+      expect(qrCanvas.hidden).toBe(true);
+      expect(qrMeta.textContent).toBe('SET SHARE URL TO ENABLE SHARING');
+
+      location.href = 'https://mirror-breach.pages.dev/';
+      card.show(makeSnapshot({}), []);
+      const publicUrl = 'https://mirror-breach.pages.dev/?seed=2026-12-25-09&score=15000&rounds=1&grazes=1';
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writes).toEqual([publicUrl]);
+
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
+      expect(linkButton.hidden).toBe(true);
+      expect(linkButton.disabled).toBe(true);
+      expect(qrCanvas.hidden).toBe(true);
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      expect(writes).toEqual([publicUrl]);
+
+      card.show(makeSnapshot({}), []);
+      deferWrite = true;
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      expect(pendingWrite.resolve).toBeDefined();
+      card.hide();
+      card.show(makeSnapshot({ bankedScore: 4200 }), []);
+      expect(linkButton.textContent).toBe('COPY LINK');
+      pendingWrite.resolve?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(linkButton.textContent).toBe('COPY LINK');
+      expect(writes).toEqual([
+        publicUrl,
+        publicUrl,
+      ]);
+      card.hide();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps COPY LINK available when QR drawing fails and cleans up failed clipboard fallback', async () => {
+    const dom = makeFakeDom();
+    dom.setCtxAvailable(false);
+    vi.useFakeTimers();
+    vi.stubEnv('VITE_SHARE_BASE_URL', '');
+    const writes: string[] = [];
+    let rejectWrites = false;
+    const writeText = async (text: string): Promise<void> => {
+      writes.push(text);
+      if (rejectWrites) throw new Error('clipboard denied');
+    };
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.stubGlobal('window', {
+      location: { href: 'https://mirror-breach.pages.dev/' },
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      setTimeout: (callback: TimerHandler, delay?: number) => globalThis.setTimeout(callback, delay) as unknown as number,
+      clearTimeout: (timerId: number) => globalThis.clearTimeout(timerId),
+    });
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      card.show(makeSnapshot({}), []);
+      const linkButton = dom.byClass.get('.proof-copy-link-btn');
+      expect(linkButton).toBeDefined();
+      if (!linkButton) return;
+      const expectedUrl = 'https://mirror-breach.pages.dev/?seed=2026-12-25-09&score=15000&rounds=1&grazes=1';
+      expect(dom.byClass.get('.proof-qr-meta')?.textContent).toBe('QR UNAVAILABLE');
+      expect(linkButton.hidden).toBe(false);
+      expect(linkButton.disabled).toBe(false);
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writes).toEqual([expectedUrl]);
+
+      const priorFocus = dom.makeEl('button');
+      priorFocus.focus();
+      rejectWrites = true;
+      linkButton.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(linkButton.textContent).toBe('COPY FAILED');
+      expect(dom.getBodyChildren().some((child) => child.tagName === 'TEXTAREA')).toBe(false);
+      expect(dom.getActive()).toBe(priorFocus);
+
+      dom.byClass.get('.proof-copy-btn')!.dispatch('click');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(dom.byClass.get('.proof-copy-btn')?.textContent).toBe('SELECT');
+      expect(dom.getBodyChildren().some((child) => child.tagName === 'TEXTAREA')).toBe(false);
+      expect(dom.getActive()).toBe(priorFocus);
+      card.hide();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('renders the elapsed summary as one span while preserving copyable story text', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    try {
+      const history: RoundHistoryEntry[] = [
+        { round: 1, cleared: false, secondsRemaining: 10.4, grazes: 0, shardsCollected: 0, bankedScore: 0 },
+      ];
+      const snapshot = makeSnapshot({
+        phase: 'caught',
+        bankedScore: 4320,
+        totalTimeElapsedS: 4.6,
+        history,
+      });
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      card.show(snapshot, []);
+      const story = dom.byClass.get('.proof-story')!;
+      const summary = dom.byClass.get('.proof-story-summary');
+      expect(summary).toBeDefined();
+      if (!summary) return;
+      expect(summary.textContent).toBe('(4.6s / ⚡0)');
+      expect(story.textContent).toBe(formatRunStoryGrid(history, snapshot.seedKey, 4320, 4.6, 'CAUGHT'));
+      expect(dom.byClass.get('.proof-stats')?.textContent).toContain('4.6s elapsed');
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('keeps keyboard mute focus but releases pointer focus', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    try {
+      let toggles = 0;
+      const hud = new HudOverlay(dom.makeEl('div') as unknown as HTMLElement, dom.makeEl('div') as unknown as HTMLElement, {
+        onToggleMute: () => { toggles += 1; },
+        onStartFromAttract: () => {},
+      });
+      const mute = dom.byClass.get('.hud-mute-btn')!;
+      mute.focus();
+      mute.dispatch('click', { detail: 0 });
+      mute.dispatch('click', { detail: 0 });
+      expect(toggles).toBe(2);
+      expect(dom.getActive()).toBe(mute);
+
+      mute.dispatch('click', { detail: 1 });
+      expect(toggles).toBe(3);
+      expect(dom.getActive()).toBeNull();
+      void hud;
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('shows keyboard guidance and hides the Attract overlay behind shared results', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    try {
+      const topRoot = dom.makeEl('div');
+      const stageRoot = dom.makeEl('div');
+      const hud = new HudOverlay(topRoot as unknown as HTMLElement, stageRoot as unknown as HTMLElement, {
+        onToggleMute: () => {},
+        onStartFromAttract: () => {},
+      });
+      const row: LeaderboardEntry = {
+        initials: 'AAA',
+        score: 300,
+        fullBreach: false,
+        roundsCleared: 0,
+        grazes: 0,
+        totalTimeS: 12,
+        seedKey: '2026-12-25-09',
+        timestamp: 1,
+      };
+      const snapshot = makeSnapshot({ isAttract: true, phase: 'attract', seedKey: row.seedKey });
+      hud.update(snapshot, [row], false);
+
+      const attract = dom.byClass.get('.attract-overlay')!;
+      const cta = dom.byClass.get('.attract-cta-wrap')!;
+      const note = dom.byClass.get('.attract-play-note');
+      expect(note?.textContent).toBe('Playing requires a desktop or booth keyboard (WASD / arrows).');
+      expect(dom.byClass.get('.attract-seed')?.textContent).toBe('2026-12-25-09');
+      expect(dom.byClass.get('.hud-banner')?.textContent).toBe('YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT');
+      expect(dom.byClass.get('.attract-list')?.children[0]?.children.map((cell) => cell.textContent))
+        .toEqual(['#1', 'AAA', 'R0', '300']);
+
+      hud.update(snapshot, [row], false, true);
+      expect(attract.hidden).toBe(true);
+      expect(cta.hidden).toBe(true);
+      hud.update(makeSnapshot({ isAttract: true, phase: 'rewinding', seedKey: row.seedKey }), [row], false, true);
+      expect(attract.hidden).toBe(true);
+      expect(cta.hidden).toBe(true);
+      hud.update(snapshot, [row], false, false);
+      expect(attract.hidden).toBe(false);
+      expect(cta.hidden).toBe(false);
+    } finally {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;
     }
@@ -963,6 +1401,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
       expect(layout.classList.contains('proof-card--shared')).toBe(true);
       expect(stats.textContent).toContain('1 GRAZE  |');
+      expect(stats.textContent).not.toContain('elapsed');
       card.show(makeSnapshot({ history: [{ ...makeSnapshot({}).history[0]!, grazes: 2 }] }), board);
       expect(layout.classList.contains('proof-card--shared')).toBe(false);
       expect(stats.textContent).toContain('2 GRAZES  |');

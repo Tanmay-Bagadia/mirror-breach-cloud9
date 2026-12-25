@@ -40,6 +40,7 @@ export class ProofCardOverlay {
   private readonly storyBox: HTMLElement;
   private readonly storyPre: HTMLPreElement;
   private readonly copyBtn: HTMLButtonElement;
+  private readonly copyLinkBtn: HTMLButtonElement;
   private readonly retryBtn: HTMLButtonElement;
   private readonly qrFrame: HTMLElement;
   private readonly qrCanvas: HTMLCanvasElement;
@@ -47,6 +48,7 @@ export class ProofCardOverlay {
   private readonly boardBox: HTMLElement;
   private readonly boardList: HTMLElement;
   private readonly card: HTMLElement;
+  private readonly sharedControlQuery: MediaQueryList | null;
 
   private isOpen = false;
   private mode: 'closed' | 'run' | 'shared' = 'closed';
@@ -55,7 +57,10 @@ export class ProofCardOverlay {
   private activeBoard: LeaderboardEntry[] = [];
   private storyText = '';
   private entrySaved = false;
-  private copyResetTimer: number | null = null;
+  private copyStoryResetTimer: number | null = null;
+  private copyLinkResetTimer: number | null = null;
+  private copyGeneration = 0;
+  private shareUrl: string | null = null;
 
   constructor(stageRoot: HTMLElement, private readonly callbacks: ProofCardCallbacks) {
     this.backdrop = document.createElement('section');
@@ -106,7 +111,10 @@ export class ProofCardOverlay {
         <aside class="proof-side">
           <div class="proof-qr-frame">
             <canvas class="proof-qr-canvas" width="212" height="212" aria-label="Share result QR code"></canvas>
-            <div class="proof-qr-meta">SCAN RESULT</div>
+            <div class="proof-qr-actions">
+              <div class="proof-qr-meta">SCAN RESULT</div>
+              <button type="button" class="proof-btn proof-copy-link-btn" disabled hidden>COPY LINK</button>
+            </div>
           </div>
           <div class="proof-board">
             <div class="proof-board-head">TOP 5 BOOTH</div>
@@ -131,12 +139,20 @@ export class ProofCardOverlay {
     this.storyBox = this.backdrop.querySelector('.proof-story-box')!;
     this.storyPre = this.backdrop.querySelector('.proof-story')!;
     this.copyBtn = this.backdrop.querySelector('.proof-copy-btn')!;
+    this.copyLinkBtn = this.backdrop.querySelector('.proof-copy-link-btn')!;
     this.retryBtn = this.backdrop.querySelector('.proof-retry-btn')!;
     this.qrFrame = this.backdrop.querySelector('.proof-qr-frame')!;
     this.qrCanvas = this.backdrop.querySelector('.proof-qr-canvas')!;
     this.qrMeta = this.backdrop.querySelector('.proof-qr-meta')!;
     this.boardBox = this.backdrop.querySelector('.proof-board')!;
     this.boardList = this.backdrop.querySelector('.proof-board-list')!;
+    this.sharedControlQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse), (max-width: 640px)')
+        : null;
+    this.sharedControlQuery?.addEventListener('change', () => {
+      if (this.mode === 'shared') this.syncSharedControls();
+    });
 
     this.initialsInput.addEventListener('input', () => {
       const upper = cleanInitialsInput(this.initialsInput.value);
@@ -164,7 +180,11 @@ export class ProofCardOverlay {
     });
 
     this.copyBtn.addEventListener('click', () => {
-      void this.copyStoryGrid();
+      void this.copyPayload('story');
+    });
+
+    this.copyLinkBtn.addEventListener('click', () => {
+      void this.copyPayload('link');
     });
 
     this.retryBtn.addEventListener('click', () => {
@@ -187,6 +207,11 @@ export class ProofCardOverlay {
   showSharedResult(result: SharedResult): void {
     this.mode = 'shared';
     this.isOpen = true;
+    this.clearCopyFeedback();
+    this.shareUrl = null;
+    this.copyLinkBtn.hidden = true;
+    this.copyLinkBtn.disabled = true;
+    this.qrCanvas.hidden = true;
     this.entrySaved = true;
     this.currentEntry = null;
     this.card.classList.add('proof-card--shared');
@@ -195,7 +220,6 @@ export class ProofCardOverlay {
     this.outcomeTag.textContent = 'SHARED RESULT';
     this.scoreEl.textContent = `${result.score.toLocaleString('en-US')} PTS`;
     this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
-    this.playNote.hidden = !(typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
     this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${formatGrazes(result.grazes)}  |  SEED ${result.seedKey}`;
 
     this.initialsSection.hidden = true;
@@ -204,15 +228,22 @@ export class ProofCardOverlay {
     this.qrFrame.hidden = true;
     this.boardBox.hidden = true;
     this.retryBtn.innerHTML = 'PLAY NOW';
+    this.syncSharedControls();
     this.backdrop.hidden = false;
   }
 
   show(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[]): void {
     this.mode = 'run';
     this.isOpen = true;
+    this.clearCopyFeedback();
+    this.shareUrl = null;
+    this.copyLinkBtn.hidden = true;
+    this.copyLinkBtn.disabled = true;
     this.entrySaved = false;
     this.card.classList.remove('proof-card--shared');
     this.playNote.hidden = true;
+    this.retryBtn.hidden = false;
+    this.retryBtn.disabled = false;
     this.storyBox.hidden = false;
     this.qrFrame.hidden = false;
     this.boardBox.hidden = false;
@@ -244,7 +275,7 @@ export class ProofCardOverlay {
       this.baseBoard.length === 0 && this.currentEntry.score === 0
         ? 'GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1'
         : computeRankDeltaText(this.currentEntry, this.baseBoard);
-    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
+    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s elapsed  |  SEED ${snapshot.seedKey}`;
 
     const storyStatus = fullBreach
       ? 'CLEAR'
@@ -260,7 +291,20 @@ export class ProofCardOverlay {
       totalTimeS,
       storyStatus,
     );
-    this.storyPre.textContent = this.storyText;
+    const headerEnd = this.storyText.indexOf('\n');
+    const summaryStart = this.storyText.slice(0, headerEnd).lastIndexOf(' (');
+    if (headerEnd >= 0 && summaryStart >= 0) {
+      this.storyPre.textContent = '';
+      this.storyPre.appendChild(document.createTextNode(this.storyText.slice(0, summaryStart)));
+      this.storyPre.appendChild(document.createTextNode(' '));
+      const summary = document.createElement('span');
+      summary.className = 'proof-story-summary';
+      summary.textContent = this.storyText.slice(summaryStart + 1, headerEnd);
+      this.storyPre.appendChild(summary);
+      this.storyPre.appendChild(document.createTextNode(this.storyText.slice(headerEnd)));
+    } else {
+      this.storyPre.textContent = this.storyText;
+    }
     this.copyBtn.textContent = 'COPY';
     this.copyBtn.dataset.copied = 'false';
 
@@ -284,12 +328,14 @@ export class ProofCardOverlay {
         ? resolveShareBaseUrl(window.location.href, configuredBase)
         : resolveShareBaseUrl('https://mirror-breach.app/', configuredBase);
     this.qrCanvas.hidden = true;
-    if (!shareBase) {
-      this.qrMeta.textContent = 'SET SHARE URL TO ENABLE QR';
+    this.shareUrl = shareBase ? buildResultShareUrl(shareBase, this.currentEntry) : null;
+    if (!this.shareUrl) {
+      this.qrMeta.textContent = 'SET SHARE URL TO ENABLE SHARING';
     } else {
-      const shareUrl = buildResultShareUrl(shareBase, this.currentEntry);
+      this.copyLinkBtn.hidden = false;
+      this.copyLinkBtn.disabled = false;
       try {
-        drawQrToCanvas(this.qrCanvas, shareUrl, '#14171D', '#FFFFFF', 4, DEFAULT_QR_TARGET_PX);
+        drawQrToCanvas(this.qrCanvas, this.shareUrl, '#14171D', '#FFFFFF', 4, DEFAULT_QR_TARGET_PX);
         this.qrCanvas.hidden = false;
         this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
       } catch {
@@ -306,12 +352,20 @@ export class ProofCardOverlay {
     if (!this.isOpen) return;
     this.mode = 'closed';
     this.isOpen = false;
+    this.clearCopyFeedback();
+    this.shareUrl = null;
+    this.copyLinkBtn.hidden = true;
+    this.copyLinkBtn.disabled = true;
+    this.qrCanvas.hidden = true;
     this.backdrop.hidden = true;
     this.initialsInput.blur();
-    if (this.copyResetTimer !== null) {
-      window.clearTimeout(this.copyResetTimer);
-      this.copyResetTimer = null;
-    }
+  }
+
+  private syncSharedControls(): void {
+    const restricted = this.sharedControlQuery?.matches ?? false;
+    this.playNote.hidden = !restricted;
+    this.retryBtn.hidden = restricted;
+    this.retryBtn.disabled = restricted;
   }
 
   private commitInitials(): void {
@@ -353,42 +407,72 @@ export class ProofCardOverlay {
     this.callbacks.onLeaderboardUpdated(savedEntry.seedKey, nextBoard);
   }
 
-  private async copyStoryGrid(): Promise<void> {
-    let ok = false;
+  private clearCopyFeedback(): void {
+    this.copyGeneration += 1;
+    if (this.copyStoryResetTimer !== null) window.clearTimeout(this.copyStoryResetTimer);
+    if (this.copyLinkResetTimer !== null) window.clearTimeout(this.copyLinkResetTimer);
+    this.copyStoryResetTimer = null;
+    this.copyLinkResetTimer = null;
+    this.copyBtn.textContent = 'COPY';
+    this.copyBtn.dataset.copied = 'false';
+    this.copyLinkBtn.textContent = 'COPY LINK';
+    this.copyLinkBtn.dataset.copied = 'false';
+  }
+
+  private async copyPayload(kind: 'story' | 'link'): Promise<void> {
+    if (!this.isOpen || this.mode !== 'run') return;
+    const payload = kind === 'story' ? this.storyText : this.shareUrl;
+    if (!payload) return;
+
+    const button = kind === 'story' ? this.copyBtn : this.copyLinkBtn;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const generation = this.copyGeneration;
+    let copied = false;
+    let textarea: HTMLTextAreaElement | null = null;
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(this.storyText);
-        ok = true;
-      }
-    } catch {
-      ok = false;
-    }
-
-    if (!ok) {
       try {
-        const ta = document.createElement('textarea');
-        ta.value = this.storyText;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(payload);
+          copied = true;
+        }
       } catch {
-        ok = false;
+        copied = false;
+      }
+
+      if (!copied) {
+        try {
+          textarea = document.createElement('textarea');
+          textarea.value = payload;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+      }
+    } finally {
+      if (textarea?.parentNode) textarea.parentNode.removeChild(textarea);
+      if (generation === this.copyGeneration) {
+        if (previousFocus && document.activeElement !== previousFocus) previousFocus.focus();
+        else if (!previousFocus && textarea && document.activeElement === textarea) textarea.blur();
       }
     }
 
-    this.copyBtn.textContent = ok ? 'COPIED' : 'SELECT';
-    this.copyBtn.dataset.copied = ok ? 'true' : 'false';
-    if (this.copyResetTimer !== null) {
-      window.clearTimeout(this.copyResetTimer);
-    }
-    this.copyResetTimer = window.setTimeout(() => {
-      this.copyBtn.textContent = 'COPY';
-      this.copyBtn.dataset.copied = 'false';
-      this.copyResetTimer = null;
+    if (generation !== this.copyGeneration || !this.isOpen || this.mode !== 'run') return;
+    button.textContent = copied ? 'COPIED' : kind === 'story' ? 'SELECT' : 'COPY FAILED';
+    button.dataset.copied = copied ? 'true' : 'false';
+    const timer = kind === 'story' ? this.copyStoryResetTimer : this.copyLinkResetTimer;
+    if (timer !== null) window.clearTimeout(timer);
+    const reset = window.setTimeout(() => {
+      button.textContent = kind === 'story' ? 'COPY' : 'COPY LINK';
+      button.dataset.copied = 'false';
+      if (kind === 'story') this.copyStoryResetTimer = null;
+      else this.copyLinkResetTimer = null;
     }, 1800);
+    if (kind === 'story') this.copyStoryResetTimer = reset;
+    else this.copyLinkResetTimer = reset;
   }
 
   private renderBoard(board: readonly LeaderboardEntry[], highlightTs: number | null): void {

@@ -244,7 +244,7 @@ export function formatRunStoryGrid(
 
   const totalGrazes = history.reduce((sum, entry) => sum + entry.grazes, 0);
   const lines: string[] = [
-    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${endReason} (${totalTimeS.toFixed(1)}s ⚡${totalGrazes})`,
+    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${endReason} (${totalTimeS.toFixed(1)}s / ⚡${totalGrazes})`,
   ];
 
   for (let r = 1; r <= TOTAL_ROUNDS; r++) {
@@ -257,7 +257,7 @@ export function formatRunStoryGrid(
     const statusIcon = rec.cleared ? '🟩' : '🟥';
     const shards = rec.shardsCollected > 0 ? '◆'.repeat(Math.min(3, rec.shardsCollected)) : '◇';
     const grazeText = `⚡${rec.grazes}`;
-    const timeText = `${Math.max(0, rec.secondsRemaining).toFixed(1)}s`;
+    const timeText = `${Math.max(0, rec.secondsRemaining).toFixed(1)}s left`;
     lines.push(`R${round} ${statusIcon} ${shards} ${grazeText} ${timeText}`);
   }
 
@@ -314,6 +314,23 @@ function normalizePublicShareBase(raw: string): string | null {
       /^127\.\d+\.\d+\.\d+$/.test(host)
     ) {
       return null;
+    }
+    const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+    if (ipv4) {
+      const octets = ipv4.slice(1).map(Number);
+      const [first, second] = octets;
+      if (
+        first === 10 ||
+        (first === 172 && second! >= 16 && second! <= 31) ||
+        (first === 192 && second === 168) ||
+        (first === 169 && second === 254)
+      ) {
+        return null;
+      }
+    }
+    if (host.startsWith('[') && host.endsWith(']')) {
+      const firstHextet = Number.parseInt(host.slice(1, -1).split(':', 1)[0] ?? '', 16);
+      if ((firstHextet & 0xfe00) === 0xfc00 || (firstHextet & 0xffc0) === 0xfe80) return null;
     }
     return `${url.origin}${url.pathname}`;
   } catch {

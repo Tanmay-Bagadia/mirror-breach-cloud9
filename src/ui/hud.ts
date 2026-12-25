@@ -97,9 +97,9 @@ export class HudOverlay {
     this.scoreValue = this.topBar.querySelector('.hud-score-value')!;
     this.comboBadge = this.topBar.querySelector('.hud-combo-badge')!;
 
-    this.muteBtn.addEventListener('click', () => {
+    this.muteBtn.addEventListener('click', (event: MouseEvent) => {
       callbacks.onToggleMute();
-      this.muteBtn.blur();
+      if (event.detail > 0) this.muteBtn.blur();
     });
 
     // Reserved non-overlapping status/banner strip above the canvas
@@ -125,6 +125,7 @@ export class HudOverlay {
       <div class="attract-cta-wrap">
         <div class="attract-controls-hint">WASD/ARROWS MOVE · SPACE/SHIFT DASH · R RESET · M AUDIO</div>
         <button type="button" class="attract-prompt"></button>
+        <div class="attract-play-note"></div>
       </div>
     `;
     stageRoot.appendChild(this.attractEl);
@@ -133,6 +134,8 @@ export class HudOverlay {
     this.attractSeed = this.attractEl.querySelector('.attract-seed')!;
     this.attractCta = this.attractEl.querySelector('.attract-cta-wrap')!;
     this.attractPromptBtn = this.attractEl.querySelector('.attract-prompt')!;
+    this.attractEl.querySelector('.attract-play-note')!.textContent =
+      'Playing requires a desktop or booth keyboard (WASD / arrows).';
     this.attractPromptBtn.textContent = 'PRESS SPACE OR A MOVEMENT KEY TO BREACH';
     this.attractPromptBtn.addEventListener('click', () => {
       callbacks.onStartFromAttract();
@@ -249,7 +252,7 @@ export class HudOverlay {
 
     // Attract Mode leaderboard & CTA (remains visible through demo hitstop/rewind)
     const isAttract = snapshot.isAttract;
-    this.attractEl.hidden = !isAttract;
+    this.attractEl.hidden = !isAttract || sharedResultVisible;
     this.attractCta.hidden = !isAttract || sharedResultVisible;
     if (isAttract) {
       const boardKey = `${snapshot.seedKey}:${board.length}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;

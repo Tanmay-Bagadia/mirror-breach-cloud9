@@ -801,7 +801,7 @@ export class FloatingPopupPool {
       ctx.translate(p.x, p.y);
       ctx.scale(scale, scale);
 
-      // Hard-edge offset brutalist shadow (zero shadowBlur)
+      // Hard-edge offset brutalist shadow
       ctx.fillStyle = PALETTE.ink;
       ctx.fillRect(-w / 2 + 2.5, -h / 2 + 2.5, w, h);
 

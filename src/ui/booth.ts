@@ -1,6 +1,8 @@
 import type { MirrorBreachSimulation } from '../engine/simulation';
 import type { EngineSnapshot } from '../engine/types';
 
+export const PROOF_IDLE_MS = 40_000;
+
 export class InactivityTracker {
   private lastActivityMs: number;
 
@@ -19,12 +21,12 @@ export class InactivityTracker {
     this.lastActivityMs = nowMs;
   }
 
-  isExpired(nowMs: number, exempt: boolean): boolean {
+  isExpired(nowMs: number, exempt: boolean, timeoutMs = this.timeoutMs): boolean {
     if (exempt) {
       this.lastActivityMs = nowMs;
       return false;
     }
-    return nowMs - this.lastActivityMs >= this.timeoutMs;
+    return nowMs - this.lastActivityMs >= timeoutMs;
   }
 }
 

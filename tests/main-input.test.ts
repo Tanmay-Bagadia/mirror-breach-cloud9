@@ -1,11 +1,30 @@
 import { expect, it, vi } from 'vitest';
-import type { EngineSnapshot } from '../src/engine/types';
+import type { EngineSnapshot, InputState } from '../src/engine/types';
 
-it('starts a human run from Attract with Space without a first-frame dash', async () => {
+async function setupHarness(options: {
+  stageWidth?: number;
+  stageHeight?: number;
+  frameWidth?: number;
+  frameHeight?: number;
+  dpr?: number;
+  viewportWidth?: number;
+  pointerCoarse?: boolean;
+  forceEndPhase?: boolean;
+} = {}) {
   await vi.resetModules();
   const rendered = { snapshot: null as EngineSnapshot | null };
+  const resizeCalls: Array<[number, number, number]> = [];
   let nowMs = 0;
+  let notifyFrameResize: (() => void) | undefined;
+  let startFromAttract: (() => void) | undefined;
+  let retry: (() => void) | undefined;
+  let sharedResult = false;
+  let proofVisible = false;
+  let typingInitials = false;
+  const audioCalls = { toggles: 0, resets: 0 };
   const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
+  const canvasListeners = new Map<string, () => void>();
+  const stageListeners = new Map<string, (event: unknown) => void>();
   const frames: FrameRequestCallback[] = [];
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const setGlobal = (name: string, value: unknown): void => {
@@ -16,19 +35,48 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
   class TestCanvas {
     clientWidth = 960;
     clientHeight = 640;
-    addEventListener(): void {}
+    addEventListener(type: string, listener: () => void): void {
+      canvasListeners.set(type, listener);
+    }
+  }
+
+  class TestResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      notifyFrameResize = () => callback([], this as unknown as ResizeObserver);
+    }
+    observe(): void {}
+    disconnect(): void {}
   }
 
   const canvas = new TestCanvas();
-  const root = { clientWidth: 960, clientHeight: 640, addEventListener(): void {} };
-  const documentStub = {
-    getElementById: (id: string) => (id === 'game' ? canvas : root),
+  const stage = {
+    clientWidth: options.stageWidth ?? 960,
+    clientHeight: options.stageHeight ?? 640,
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      stageListeners.set(type, listener);
+    },
   };
+  const frame = {
+    clientWidth: options.frameWidth ?? 960,
+    clientHeight: options.frameHeight ?? 640,
+  };
+  const documentStub = {
+    getElementById: (id: string) => {
+      if (id === 'game') return canvas;
+      if (id === 'game-stage') return stage;
+      if (id === 'arena-frame') return frame;
+      return { addEventListener(): void {} };
+    },
+  };
+  const restricted = Boolean(options.pointerCoarse) || (options.viewportWidth ?? 960) <= 640;
   const windowStub = {
     location: { href: 'http://localhost:5173/', search: '' },
-    devicePixelRatio: 1,
-    innerWidth: 960,
+    devicePixelRatio: options.dpr ?? 1,
+    innerWidth: options.viewportWidth ?? 960,
     innerHeight: 640,
+    matchMedia: (query: string) => ({
+      matches: query === '(pointer: coarse), (max-width: 640px)' && restricted,
+    }),
     addEventListener: (type: string, listener: (event: KeyboardEvent) => void) => {
       windowListeners.set(type, listener);
     },
@@ -37,18 +85,40 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
   setGlobal('document', documentStub);
   setGlobal('window', windowStub);
   setGlobal('HTMLCanvasElement', TestCanvas);
+  setGlobal('ResizeObserver', TestResizeObserver);
   setGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     frames.push(callback);
     return frames.length;
   });
   const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
 
+  if (options.forceEndPhase) {
+    vi.doMock('../src/engine/simulation', async () => {
+      const actual = await vi.importActual<typeof import('../src/engine/simulation')>('../src/engine/simulation');
+      class EndPhaseSimulation extends actual.MirrorBreachSimulation {
+        private testEndPhase = false;
+
+        override stepFrame(dtS: number, input: InputState): EngineSnapshot {
+          const snapshot = super.stepFrame(dtS, input);
+          if (!snapshot.isAttract) this.testEndPhase = true;
+          return this.testEndPhase && !snapshot.isAttract ? { ...snapshot, phase: 'caught' } : snapshot;
+        }
+
+        override getSnapshot(): EngineSnapshot {
+          const snapshot = super.getSnapshot();
+          return this.testEndPhase && !snapshot.isAttract ? { ...snapshot, phase: 'caught' } : snapshot;
+        }
+      }
+      return { ...actual, MirrorBreachSimulation: EndPhaseSimulation };
+    });
+  }
+
   vi.doMock('../src/audio/synth', () => ({
     SoundEngine: class {
       unlock(): void {}
       isMuted(): boolean { return false; }
-      toggleMute(): void {}
-      resetRunState(): void {}
+      toggleMute(): void { audioCalls.toggles += 1; }
+      resetRunState(): void { audioCalls.resets += 1; }
       consumeEvents(): void {}
       updateLoopState(): void {}
     },
@@ -63,74 +133,34 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
   }));
   vi.doMock('../src/render/renderer', () => ({
     CanvasRenderer: class {
-      resize(): void {}
+      resize(width: number, height: number, dpr: number): void { resizeCalls.push([width, height, dpr]); }
       resetEffects(): void {}
       render(snapshot: EngineSnapshot): void { rendered.snapshot = snapshot; }
     },
   }));
   vi.doMock('../src/ui/hud', () => ({
     HudOverlay: class {
+      constructor(_topRoot: unknown, _stageRoot: unknown, callbacks: { onStartFromAttract: () => void }) {
+        startFromAttract = callbacks.onStartFromAttract;
+      }
       update(): void {}
     },
   }));
   vi.doMock('../src/ui/proofCard', () => ({
     ProofCardOverlay: class {
-      isTypingInitials(): boolean { return false; }
-      isSharedResult(): boolean { return false; }
-      isVisible(): boolean { return false; }
-      hide(): void {}
-      show(): void {}
+      constructor(_stageRoot: unknown, callbacks: { onRetry: () => void }) {
+        retry = callbacks.onRetry;
+      }
+      isTypingInitials(): boolean { return typingInitials; }
+      isSharedResult(): boolean { return sharedResult; }
+      isVisible(): boolean { return proofVisible || sharedResult; }
+      hide(): void { sharedResult = false; proofVisible = false; }
+      show(): void { proofVisible = true; }
+      showSharedResult(): void { sharedResult = true; }
     },
   }));
 
-  try {
-    await import('../src/main');
-    const keydown = windowListeners.get('keydown');
-    expect(keydown).toBeDefined();
-    keydown!({
-      code: 'Tab',
-      key: 'Tab',
-      repeat: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      preventDefault: () => {},
-    } as KeyboardEvent);
-    nowMs = 10;
-    frames.shift()?.(nowMs);
-    expect(rendered.snapshot?.isAttract).toBe(true);
-
-    keydown!({
-      code: 'Space',
-      key: ' ',
-      target: { matches: (selector: string) => selector.includes('button') },
-      repeat: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      preventDefault: () => {},
-    } as unknown as KeyboardEvent);
-    nowMs = 20;
-    frames.shift()?.(nowMs);
-    expect(rendered.snapshot?.isAttract).toBe(true);
-
-    keydown!({
-      code: 'Space',
-      key: ' ',
-      repeat: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      preventDefault: () => {},
-    } as KeyboardEvent);
-
-    nowMs = 30;
-    frames.shift()?.(nowMs);
-    expect(rendered.snapshot?.phase).toBe('playing');
-    expect(rendered.snapshot?.isAttract).toBe(false);
-    expect(rendered.snapshot?.isDashing).toBe(false);
-    expect(rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
-  } finally {
+  const cleanup = async (): Promise<void> => {
     nowSpy.mockRestore();
     for (const [name, descriptor] of [...originals].reverse()) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -138,6 +168,7 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
     }
     for (const path of [
       '../src/audio/synth',
+      '../src/engine/simulation',
       '../src/render/bootstrap',
       '../src/render/effects',
       '../src/render/renderer',
@@ -147,5 +178,284 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
       vi.doUnmock(path);
     }
     await vi.resetModules();
+  };
+
+  return {
+    cleanup,
+    canvasPointerDown: () => canvasListeners.get('pointerdown')?.(),
+    frame,
+    frames,
+    notifyFrameResize: () => notifyFrameResize?.(),
+    retry: () => retry?.(),
+    rendered,
+    resizeCalls,
+    setSharedResult: (value: boolean) => { sharedResult = value; },
+    setTypingInitials: (value: boolean) => { typingInitials = value; },
+    setProofVisible: (value: boolean) => { proofVisible = value; },
+    setNow: (value: number) => { nowMs = value; },
+    audioCalls,
+    isProofVisible: () => proofVisible,
+    stageListeners,
+    startFromAttract: () => startFromAttract?.(),
+    windowListeners,
+  };
+}
+
+it('starts a human run from Attract with Space without a first-frame dash', async () => {
+  const harness = await setupHarness();
+  try {
+    await import('../src/main');
+    const keydown = harness.windowListeners.get('keydown');
+    expect(keydown).toBeDefined();
+    keydown!({
+      code: 'Tab', key: 'Tab', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    harness.setNow(10);
+    harness.frames.shift()?.(10);
+    expect(harness.rendered.snapshot?.isAttract).toBe(true);
+
+    keydown!({
+      code: 'Space', key: ' ',
+      target: { matches: (selector: string) => selector.includes('button') },
+      repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as unknown as KeyboardEvent);
+    harness.setNow(20);
+    harness.frames.shift()?.(20);
+    expect(harness.rendered.snapshot?.isAttract).toBe(true);
+
+    keydown!({
+      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    harness.setNow(30);
+    harness.frames.shift()?.(30);
+    expect(harness.rendered.snapshot?.phase).toBe('playing');
+    expect(harness.rendered.snapshot?.isAttract).toBe(false);
+    expect(harness.rendered.snapshot?.isDashing).toBe(false);
+    expect(harness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+it('sizes the canvas from the arena frame on initial layout and row changes', async () => {
+  const harness = await setupHarness({
+    stageWidth: 1280,
+    stageHeight: 582,
+    frameWidth: 1280,
+    frameHeight: 512,
+    dpr: 2,
+  });
+  try {
+    await import('../src/main');
+    expect(harness.resizeCalls).toEqual([[1280, 512, 2]]);
+
+    harness.frame.clientHeight = 582;
+    harness.notifyFrameResize();
+    harness.setNow(16);
+    harness.frames.shift()?.(16);
+    expect(harness.resizeCalls).toEqual([[1280, 512, 2], [1280, 582, 2]]);
+
+    harness.notifyFrameResize();
+    harness.setNow(32);
+    harness.frames.shift()?.(32);
+    expect(harness.resizeCalls).toHaveLength(2);
+
+    harness.frame.clientHeight = 0;
+    harness.notifyFrameResize();
+    harness.setNow(48);
+    harness.frames.shift()?.(48);
+    expect(harness.resizeCalls).toHaveLength(2);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+it.each([
+  { width: 390, coarse: false },
+  { width: 640, coarse: false },
+  { width: 1280, coarse: true },
+])('blocks both attract pointer paths on restricted screens ($width, coarse=$coarse)', async ({ width, coarse }) => {
+  const ctaHarness = await setupHarness({ viewportWidth: width, pointerCoarse: coarse });
+  try {
+    await import('../src/main');
+    ctaHarness.startFromAttract();
+    ctaHarness.setNow(16);
+    ctaHarness.frames.shift()?.(16);
+    expect(ctaHarness.rendered.snapshot?.isAttract).toBe(true);
+  } finally {
+    await ctaHarness.cleanup();
+  }
+
+  const canvasHarness = await setupHarness({ viewportWidth: width, pointerCoarse: coarse });
+  try {
+    await import('../src/main');
+    canvasHarness.canvasPointerDown();
+    canvasHarness.setNow(16);
+    canvasHarness.frames.shift()?.(16);
+    expect(canvasHarness.rendered.snapshot?.isAttract).toBe(true);
+
+    canvasHarness.setSharedResult(true);
+    canvasHarness.retry();
+    canvasHarness.setNow(32);
+    canvasHarness.frames.shift()?.(32);
+    expect(canvasHarness.rendered.snapshot?.isAttract).toBe(true);
+    expect(canvasHarness.rendered.snapshot?.phase).not.toBe('playing');
+  } finally {
+    await canvasHarness.cleanup();
+  }
+});
+
+it('leaves focused Space and Enter native in active play', async () => {
+  const harness = await setupHarness();
+  try {
+    await import('../src/main');
+    const keydown = harness.windowListeners.get('keydown')!;
+    const sendKey = (code: string, key: string, target?: unknown): boolean => {
+      let prevented = false;
+      keydown({
+        code,
+        key,
+        target,
+        repeat: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        preventDefault: () => { prevented = true; },
+      } as unknown as KeyboardEvent);
+      return prevented;
+    };
+
+    sendKey('Space', ' ');
+    harness.frames.shift()?.(0);
+    expect(harness.rendered.snapshot?.phase).toBe('playing');
+    const resetsBefore = harness.audioCalls.resets;
+    const buttonTarget = { matches: (selector: string) => selector.includes('button') };
+    expect(sendKey('Space', ' ', buttonTarget)).toBe(false);
+    expect(sendKey('Enter', 'Enter', buttonTarget)).toBe(false);
+    expect(sendKey('KeyM', 'm', buttonTarget)).toBe(false);
+    expect(harness.audioCalls.resets).toBe(resetsBefore);
+    expect(harness.audioCalls.toggles).toBe(0);
+    expect(harness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
+
+    sendKey('KeyR', 'r', buttonTarget);
+    expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
+    harness.setNow(10);
+    harness.frames.shift()?.(10);
+    expect(harness.rendered.snapshot?.round).toBe(1);
+
+    harness.setTypingInitials(true);
+    sendKey('KeyR', 'r');
+    sendKey('KeyM', 'm');
+    expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
+    expect(harness.audioCalls.toggles).toBe(0);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+it('applies proof grace only to an open run card', async () => {
+  const harness = await setupHarness({ forceEndPhase: true });
+  try {
+    await import('../src/main');
+    harness.windowListeners.get('keydown')!({
+      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    harness.frames.shift()?.(0);
+    expect(harness.isProofVisible()).toBe(true);
+
+    harness.setNow(12_000);
+    harness.frames.shift()?.(12_000);
+    expect(harness.rendered.snapshot?.isAttract).toBe(false);
+    harness.setNow(39_999);
+    harness.frames.shift()?.(39_999);
+    expect(harness.rendered.snapshot?.isAttract).toBe(false);
+    harness.setNow(40_000);
+    harness.frames.shift()?.(40_000);
+    expect(harness.rendered.snapshot?.isAttract).toBe(true);
+  } finally {
+    await harness.cleanup();
+  }
+
+  const closedCardHarness = await setupHarness();
+  try {
+    await import('../src/main');
+    closedCardHarness.windowListeners.get('keydown')!({
+      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    closedCardHarness.frames.shift()?.(0);
+    closedCardHarness.setNow(12_000);
+    closedCardHarness.frames.shift()?.(12_000);
+    expect(closedCardHarness.rendered.snapshot?.isAttract).toBe(true);
+  } finally {
+    await closedCardHarness.cleanup();
+  }
+});
+
+it('restarts proof grace on initials focusout', async () => {
+  const harness = await setupHarness({ forceEndPhase: true });
+  try {
+    await import('../src/main');
+    harness.windowListeners.get('keydown')!({
+      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
+      preventDefault: () => {},
+    } as KeyboardEvent);
+    harness.frames.shift()?.(0);
+    expect(harness.isProofVisible()).toBe(true);
+
+    harness.setTypingInitials(true);
+    harness.setNow(60_000);
+    harness.frames.shift()?.(60_000);
+    expect(harness.rendered.snapshot?.isAttract).toBe(false);
+
+    harness.setTypingInitials(false);
+    harness.setNow(60_500);
+    const focusout = harness.stageListeners.get('focusout');
+    expect(focusout).toBeDefined();
+    focusout?.({ target: { matches: (selector: string) => selector === '.proof-initials-input' } });
+
+    harness.setNow(100_499);
+    harness.frames.shift()?.(100_499);
+    expect(harness.rendered.snapshot?.isAttract).toBe(false);
+    harness.setNow(100_500);
+    harness.frames.shift()?.(100_500);
+    expect(harness.rendered.snapshot?.isAttract).toBe(true);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+it.each([
+  { width: 641, coarse: false },
+  { width: 1280, coarse: false },
+])('allows both attract pointer paths on desktop screens ($width, coarse=$coarse)', async ({ width, coarse }) => {
+  const ctaHarness = await setupHarness({ viewportWidth: width, pointerCoarse: coarse });
+  try {
+    await import('../src/main');
+    ctaHarness.startFromAttract();
+    ctaHarness.setNow(16);
+    ctaHarness.frames.shift()?.(16);
+    expect(ctaHarness.rendered.snapshot?.phase).toBe('playing');
+    expect(ctaHarness.rendered.snapshot?.isAttract).toBe(false);
+    expect(ctaHarness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
+  } finally {
+    await ctaHarness.cleanup();
+  }
+
+  const canvasHarness = await setupHarness({ viewportWidth: width, pointerCoarse: coarse });
+  try {
+    await import('../src/main');
+    canvasHarness.canvasPointerDown();
+    canvasHarness.setNow(16);
+    canvasHarness.frames.shift()?.(16);
+    expect(canvasHarness.rendered.snapshot?.phase).toBe('playing');
+    expect(canvasHarness.rendered.snapshot?.isAttract).toBe(false);
+    expect(canvasHarness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
+  } finally {
+    await canvasHarness.cleanup();
   }
 });

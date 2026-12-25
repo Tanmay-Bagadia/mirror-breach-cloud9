@@ -62,3 +62,8 @@
 - Replaced the top Attract instructions with the replay hook, kept key hints on the bottom bar, and labeled demo score/pace separately without false `NEW #1` claims during rewind.
 - Added coarse-pointer keyboard guidance to shared-result QR cards and corrected the empty-board hint to distinguish shards from the core-to-exit objective.
 - Kept Tab and focused controls out of gameplay hotkeys, clarified the supported Attract start keys, and verified the behaviors with RED→GREEN Vitest coverage.
+
+## Cross-tool booth QA — 2026-12-25
+- A blind black-box browser playtest in Antigravity (7.5/10) found 720p HUD overflow and `CORE` overlap, `TOP 5 BOOTH` clipping at 390px, a mobile launch issue, and Proof Card sharing and idle-timeout gaps.
+- A WebStorm Junie Eco TDD pass added 18 regression tests, bringing the suite to 144 tests across 13 files.
+- A live viewport audit in headless Chrome via CDP caught two more CSS defects. We fixed a cascade override at 1280×720 and clipped leaderboard scores at 641px.

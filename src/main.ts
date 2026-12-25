@@ -10,7 +10,7 @@ import {
 import { watchDevicePixelRatio } from './render/bootstrap';
 import { HitStopController } from './render/effects';
 import { CanvasRenderer } from './render/renderer';
-import { InactivityTracker, maybeRefreshAttractSeed } from './ui/booth';
+import { InactivityTracker, maybeRefreshAttractSeed, PROOF_IDLE_MS } from './ui/booth';
 import { HudOverlay } from './ui/hud';
 import {
   loadLeaderboard,
@@ -22,15 +22,17 @@ import { ProofCardOverlay } from './ui/proofCard';
 const canvas = document.getElementById('game');
 const hudRoot = document.getElementById('hud-root');
 const stageRoot = document.getElementById('game-stage');
+const arenaFrame = document.getElementById('arena-frame');
 
 if (!(canvas instanceof HTMLCanvasElement)) {
   throw new Error('Missing #game canvas element');
 }
-if (!hudRoot || !stageRoot) {
-  throw new Error('Missing HUD or stage root elements');
+if (!hudRoot || !stageRoot || !arenaFrame) {
+  throw new Error('Missing HUD, stage, or arena frame root elements');
 }
 
 const initialSharedResult = parseSharedResult(window.location.search);
+const restrictedPointerMedia = window.matchMedia('(pointer: coarse), (max-width: 640px)');
 const initialSeedKey = getHourlySeedKey();
 const sim = new MirrorBreachSimulation(initialSeedKey);
 sim.startAttractMode(initialSeedKey);
@@ -48,10 +50,16 @@ const renderer = new CanvasRenderer(canvas, {
   },
 });
 
+let lastResize: [number, number, number] | null = null;
+let resizePending = false;
 const handleResize = (): void => {
-  const width = stageRoot.clientWidth || window.innerWidth;
-  const height = stageRoot.clientHeight || window.innerHeight;
-  renderer.resize(width, height, window.devicePixelRatio || 1);
+  const width = arenaFrame.clientWidth;
+  const height = arenaFrame.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (width <= 0 || height <= 0) return;
+  if (lastResize?.[0] === width && lastResize[1] === height && lastResize[2] === dpr) return;
+  renderer.resize(width, height, dpr);
+  lastResize = [width, height, dpr];
 };
 
 function syncLeaderboard(seedKey: string): void {
@@ -68,6 +76,7 @@ let lastWallMs = performance.now();
 
 const proofCard = new ProofCardOverlay(stageRoot, {
   onRetry: () => {
+    if (restrictedPointerMedia.matches && proofCard.isSharedResult()) return;
     instantRestart();
   },
   onLeaderboardUpdated: (seedKey, board) => {
@@ -85,13 +94,11 @@ const hud = new HudOverlay(hudRoot, stageRoot, {
   },
   onStartFromAttract: () => {
     sound.unlock();
-    instantRestart();
+    if (!restrictedPointerMedia.matches && !proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
+      instantRestart();
+    }
   },
 });
-
-handleResize();
-window.addEventListener('resize', handleResize);
-watchDevicePixelRatio(handleResize);
 
 const MOVEMENT_CODES = new Set([
   'KeyW',
@@ -139,6 +146,18 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
     return;
   }
   const target = event.target as (EventTarget & { matches?: (selectors: string) => boolean }) | null;
+  if (
+    event.code === 'KeyR' &&
+    !event.repeat &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    target?.matches?.('button')
+  ) {
+    instantRestart();
+    return;
+  }
   if (
     event.key === 'Tab' ||
     target?.matches?.('button, input, textarea, select, a[href], [contenteditable="true"]')
@@ -206,6 +225,11 @@ stageRoot.addEventListener('input', () => {
   idle.touch(performance.now());
 });
 
+stageRoot.addEventListener('focusout', (event: FocusEvent) => {
+  const target = event.target as (EventTarget & { matches?: (selectors: string) => boolean }) | null;
+  if (target?.matches?.('.proof-initials-input')) idle.touch(performance.now());
+});
+
 stageRoot.addEventListener('pointerdown', () => {
   idle.touch(performance.now());
 });
@@ -217,7 +241,7 @@ hudRoot.addEventListener('pointerdown', () => {
 canvas.addEventListener('pointerdown', () => {
   sound.unlock();
   idle.touch(performance.now());
-  if (!proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
+  if (!restrictedPointerMedia.matches && !proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
     instantRestart();
   }
 });
@@ -239,13 +263,15 @@ function tick(_rafNowMs: number): void {
   }
 
   if (!currentSnap.isAttract) {
+    const runCard = proofCard.isVisible() && !proofCard.isSharedResult();
     const isExempt =
       heldKeys.size > 0 ||
       proofCard.isSharedResult() ||
       currentSnap.phase === 'hitstop' ||
       currentSnap.phase === 'rewinding' ||
-      currentSnap.phase === 'detonating';
-    if (idle.isExpired(wallNowMs, isExempt)) {
+      currentSnap.phase === 'detonating' ||
+      (runCard && proofCard.isTypingInitials());
+    if (idle.isExpired(wallNowMs, isExempt, runCard ? PROOF_IDLE_MS : undefined)) {
       const seedKey = getHourlySeedKey();
       proofCard.hide();
       sim.startAttractMode(seedKey);
@@ -292,6 +318,10 @@ function tick(_rafNowMs: number): void {
   }
   lastPhase = nextSnap.phase;
 
+  if (resizePending) {
+    resizePending = false;
+    handleResize();
+  }
   renderer.render(nextSnap, nextSnap.renderAlpha, unscaledDtS);
   hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
 
@@ -302,4 +332,11 @@ if (initialSharedResult) {
   proofCard.showSharedResult(initialSharedResult);
 }
 hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
+handleResize();
+window.addEventListener('resize', handleResize);
+watchDevicePixelRatio(handleResize);
+const frameResizeObserver = new ResizeObserver(() => {
+  resizePending = true;
+});
+frameResizeObserver.observe(arenaFrame);
 requestAnimationFrame(tick);
