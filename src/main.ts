@@ -4,33 +4,80 @@ import {
   ATTRACT_IDLE_S,
   FIXED_DT,
   MAX_FRAME_DT,
+  type EngineSnapshot,
   type InputState,
 } from './engine/types';
 import { watchDevicePixelRatio } from './render/bootstrap';
 import { CanvasRenderer } from './render/renderer';
+import { HudOverlay } from './ui/hud';
+import { loadLeaderboard, type LeaderboardEntry } from './ui/leaderboard';
+import { ProofCardOverlay } from './ui/proofCard';
 
 const canvas = document.getElementById('game');
+const hudRoot = document.getElementById('hud-root');
+const stageRoot = document.getElementById('game-stage');
+
 if (!(canvas instanceof HTMLCanvasElement)) {
   throw new Error('Missing #game canvas element');
+}
+if (!hudRoot || !stageRoot) {
+  throw new Error('Missing HUD or stage root elements');
 }
 
 const sim = new MirrorBreachSimulation();
 sim.startAttractMode();
 
 const sound = new SoundEngine();
+let currentSeedKey = sim.getSnapshot().seedKey;
+let currentBoard: LeaderboardEntry[] = loadLeaderboard(currentSeedKey);
+let lastPhase: EngineSnapshot['phase'] = sim.getSnapshot().phase;
 
-const renderer = new CanvasRenderer(canvas, { showCanvasHud: true });
+const renderer = new CanvasRenderer(canvas, { showCanvasHud: false });
+
 const handleResize = (): void => {
-  renderer.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
+  const width = stageRoot.clientWidth || window.innerWidth;
+  const height = stageRoot.clientHeight || window.innerHeight;
+  renderer.resize(width, height, window.devicePixelRatio || 1);
 };
-handleResize();
-window.addEventListener('resize', handleResize);
-watchDevicePixelRatio(handleResize);
+
+function syncLeaderboard(seedKey: string): void {
+  if (seedKey !== currentSeedKey) {
+    currentSeedKey = seedKey;
+    currentBoard = loadLeaderboard(seedKey);
+  }
+}
 
 const heldKeys = new Set<string>();
 let idleElapsedS = 0;
 let accumulator = 0;
 let lastTimestamp = performance.now();
+
+const proofCard = new ProofCardOverlay(stageRoot, {
+  onRetry: () => {
+    instantRestart();
+  },
+  onLeaderboardUpdated: (seedKey, board) => {
+    currentSeedKey = seedKey;
+    currentBoard = board;
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+  },
+});
+
+const hud = new HudOverlay(hudRoot, stageRoot, {
+  onToggleMute: () => {
+    sound.unlock();
+    sound.toggleMute();
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
+  },
+  onStartFromAttract: () => {
+    sound.unlock();
+    instantRestart();
+  },
+});
+
+handleResize();
+window.addEventListener('resize', handleResize);
+watchDevicePixelRatio(handleResize);
 
 const MOVEMENT_CODES = new Set([
   'KeyW',
@@ -54,15 +101,27 @@ function readPlayerInput(): InputState {
 }
 
 function instantRestart(): void {
+  proofCard.hide();
   sim.startRun();
   renderer.resetEffects();
   sound.resetRunState();
+  const snap = sim.getSnapshot();
+  syncLeaderboard(snap.seedKey);
+  lastPhase = snap.phase;
+  heldKeys.clear();
   accumulator = 0;
   idleElapsedS = 0;
+  hud.update(snap, currentBoard, sound.isMuted());
 }
 
 window.addEventListener('keydown', (event: KeyboardEvent) => {
   sound.unlock();
+
+  if (proofCard.isTypingInitials()) {
+    idleElapsedS = 0;
+    return;
+  }
+
   if (MOVEMENT_CODES.has(event.code) || event.code === 'Space') {
     event.preventDefault();
   }
@@ -70,6 +129,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 
   if (event.code === 'KeyM' && !event.repeat) {
     sound.toggleMute();
+    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
     return;
   }
 
@@ -82,6 +142,10 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   if (snap.phase === 'attract') {
     if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
       instantRestart();
+      if (MOVEMENT_CODES.has(event.code)) {
+        heldKeys.add(event.code);
+      }
+      return;
     }
   }
 
@@ -102,7 +166,7 @@ canvas.addEventListener('pointerdown', () => {
   sound.unlock();
   idleElapsedS = 0;
   const phase = sim.getSnapshot().phase;
-  if (phase === 'attract' || phase === 'caught' || phase === 'summary') {
+  if (phase === 'attract') {
     instantRestart();
   }
 });
@@ -114,13 +178,22 @@ function tick(nowMs: number): void {
 
   const currentSnap = sim.getSnapshot();
   const hasInput = heldKeys.size > 0;
-  if (hasInput || currentSnap.phase === 'hitstop' || currentSnap.phase === 'rewinding' || currentSnap.phase === 'detonating') {
+  if (
+    hasInput ||
+    proofCard.isTypingInitials() ||
+    currentSnap.phase === 'hitstop' ||
+    currentSnap.phase === 'rewinding' ||
+    currentSnap.phase === 'detonating'
+  ) {
     idleElapsedS = 0;
   } else if (currentSnap.phase !== 'attract') {
     idleElapsedS += frameDtS;
     if (idleElapsedS >= ATTRACT_IDLE_S) {
+      proofCard.hide();
       sim.startAttractMode();
       renderer.resetEffects();
+      syncLeaderboard(sim.getSnapshot().seedKey);
+      lastPhase = 'attract';
       idleElapsedS = 0;
     }
   }
@@ -131,14 +204,27 @@ function tick(nowMs: number): void {
       : readPlayerInput();
 
   const nextSnap = sim.stepFrame(frameDtS, input);
+  syncLeaderboard(nextSnap.seedKey);
+
   if (nextSnap.phase !== 'attract') {
     sound.consumeEvents(nextSnap.events);
   }
+
+  const isEndPhase = nextSnap.phase === 'summary' || nextSnap.phase === 'caught';
+  if (isEndPhase && lastPhase !== nextSnap.phase) {
+    proofCard.show(nextSnap, currentBoard);
+  } else if (!isEndPhase && proofCard.isVisible()) {
+    proofCard.hide();
+  }
+  lastPhase = nextSnap.phase;
+
   accumulator = (accumulator + frameDtS) % FIXED_DT;
   const alpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
   renderer.render(nextSnap, alpha, frameDtS);
+  hud.update(nextSnap, currentBoard, sound.isMuted());
 
   requestAnimationFrame(tick);
 }
 
+hud.update(sim.getSnapshot(), currentBoard, sound.isMuted());
 requestAnimationFrame(tick);

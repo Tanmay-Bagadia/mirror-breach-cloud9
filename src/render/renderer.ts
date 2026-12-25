@@ -707,11 +707,23 @@ export class CanvasRenderer {
       this.drawGlowOrb(bloomCtx, this.atlas.crimsonOrb, x, y, 42, 0.72);
     }
 
+    const label = `GHOST 0${ghost.roundOrigin}`;
     ctx.save();
-    ctx.fillStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.68 : 0.96);
     ctx.font = `700 11px ${MONO_FONT}`;
     ctx.textAlign = 'center';
-    ctx.fillText(`GHOST 0${ghost.roundOrigin}`, x, y + 29);
+    ctx.textBaseline = 'middle';
+    const textW = ctx.measureText(label).width;
+    const pillW = textW + 12;
+    const pillH = 18;
+    const pillX = x - pillW / 2;
+    const pillY = y + 20;
+    ctx.fillStyle = hexToRgba(PALETTE.floor, 0.82);
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.45 : 0.72);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pillX, pillY, pillW, pillH);
+    ctx.fillStyle = hexToRgba(PALETTE.crimson, ghost.isWarmingUp ? 0.75 : 0.98);
+    ctx.fillText(label, x, pillY + pillH / 2 + 0.5);
     ctx.restore();
   }
 

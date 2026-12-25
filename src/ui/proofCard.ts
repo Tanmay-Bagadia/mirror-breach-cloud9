@@ -1,0 +1,319 @@
+import type { EngineSnapshot } from '../engine/types';
+import {
+  buildResultShareUrl,
+  computeProjectedRank,
+  computeRankDeltaText,
+  formatRunStoryGrid,
+  insertLeaderboardEntry,
+  qualifiesForTop5,
+  sanitizeInitials,
+  saveLeaderboard,
+  summarizeRunHistory,
+  type LeaderboardEntry,
+} from './leaderboard';
+import { drawQrToCanvas } from './qr';
+
+export interface ProofCardCallbacks {
+  onRetry: () => void;
+  onLeaderboardUpdated: (seedKey: string, board: LeaderboardEntry[]) => void;
+}
+
+export class ProofCardOverlay {
+  private readonly backdrop: HTMLElement;
+  private readonly outcomeTag: HTMLElement;
+  private readonly scoreEl: HTMLElement;
+  private readonly deltaEl: HTMLElement;
+  private readonly statsEl: HTMLElement;
+  private readonly initialsSection: HTMLElement;
+  private readonly initialsInput: HTMLInputElement;
+  private readonly saveInitialsBtn: HTMLButtonElement;
+  private readonly savedNote: HTMLElement;
+  private readonly storyPre: HTMLPreElement;
+  private readonly copyBtn: HTMLButtonElement;
+  private readonly retryBtn: HTMLButtonElement;
+  private readonly qrCanvas: HTMLCanvasElement;
+  private readonly qrMeta: HTMLElement;
+  private readonly boardList: HTMLElement;
+
+  private isOpen = false;
+  private currentEntry: LeaderboardEntry | null = null;
+  private baseBoard: LeaderboardEntry[] = [];
+  private activeBoard: LeaderboardEntry[] = [];
+  private storyText = '';
+  private entrySaved = false;
+  private copyResetTimer: number | null = null;
+
+  constructor(stageRoot: HTMLElement, private readonly callbacks: ProofCardCallbacks) {
+    this.backdrop = document.createElement('section');
+    this.backdrop.className = 'proof-backdrop';
+    this.backdrop.hidden = true;
+    this.backdrop.setAttribute('aria-label', 'Run proof card');
+    this.backdrop.innerHTML = `
+      <div class="proof-card">
+        <div class="proof-main">
+          <div class="proof-head">
+            <span class="proof-outcome">FULL BREACH</span>
+            <span class="proof-score">0</span>
+          </div>
+          <div class="proof-delta">NEW #1 BOOTH RECORD!</div>
+          <div class="proof-stats"></div>
+
+          <div class="proof-initials" hidden>
+            <label class="proof-initials-label" for="proof-initials-input">TOP 5 INITIALS</label>
+            <div class="proof-initials-row">
+              <input
+                id="proof-initials-input"
+                class="proof-initials-input"
+                type="text"
+                maxlength="3"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="AAA"
+              />
+              <button type="button" class="proof-btn proof-save-btn">SAVE</button>
+            </div>
+            <div class="proof-saved-note" hidden></div>
+          </div>
+
+          <div class="proof-story-box">
+            <div class="proof-story-head">
+              <span>RUN-STORY GRID</span>
+              <button type="button" class="proof-btn proof-copy-btn">COPY</button>
+            </div>
+            <pre class="proof-story"></pre>
+          </div>
+
+          <div class="proof-actions">
+            <button type="button" class="proof-btn proof-retry-btn">RETRY <kbd>R</kbd></button>
+          </div>
+        </div>
+
+        <aside class="proof-side">
+          <div class="proof-qr-frame">
+            <canvas class="proof-qr-canvas" width="212" height="212" aria-label="Share result QR code"></canvas>
+            <div class="proof-qr-meta">SCAN RESULT</div>
+          </div>
+          <div class="proof-board">
+            <div class="proof-board-head">TOP 5 BOOTH</div>
+            <ol class="proof-board-list"></ol>
+          </div>
+        </aside>
+      </div>
+    `;
+    stageRoot.appendChild(this.backdrop);
+
+    this.outcomeTag = this.backdrop.querySelector('.proof-outcome')!;
+    this.scoreEl = this.backdrop.querySelector('.proof-score')!;
+    this.deltaEl = this.backdrop.querySelector('.proof-delta')!;
+    this.statsEl = this.backdrop.querySelector('.proof-stats')!;
+    this.initialsSection = this.backdrop.querySelector('.proof-initials')!;
+    this.initialsInput = this.backdrop.querySelector('.proof-initials-input')!;
+    this.saveInitialsBtn = this.backdrop.querySelector('.proof-save-btn')!;
+    this.savedNote = this.backdrop.querySelector('.proof-saved-note')!;
+    this.storyPre = this.backdrop.querySelector('.proof-story')!;
+    this.copyBtn = this.backdrop.querySelector('.proof-copy-btn')!;
+    this.retryBtn = this.backdrop.querySelector('.proof-retry-btn')!;
+    this.qrCanvas = this.backdrop.querySelector('.proof-qr-canvas')!;
+    this.qrMeta = this.backdrop.querySelector('.proof-qr-meta')!;
+    this.boardList = this.backdrop.querySelector('.proof-board-list')!;
+
+    this.initialsInput.addEventListener('input', () => {
+      const upper = this.initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+      if (this.initialsInput.value !== upper) {
+        this.initialsInput.value = upper;
+      }
+    });
+
+    this.initialsInput.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.commitInitials();
+      } else if (event.key === 'Escape') {
+        this.initialsInput.blur();
+      }
+    });
+
+    this.saveInitialsBtn.addEventListener('click', () => {
+      this.commitInitials();
+    });
+
+    this.copyBtn.addEventListener('click', () => {
+      void this.copyStoryGrid();
+    });
+
+    this.retryBtn.addEventListener('click', () => {
+      this.callbacks.onRetry();
+    });
+  }
+
+  isVisible(): boolean {
+    return this.isOpen;
+  }
+
+  isTypingInitials(): boolean {
+    return this.isOpen && document.activeElement === this.initialsInput;
+  }
+
+  show(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[]): void {
+    this.isOpen = true;
+    this.entrySaved = false;
+    this.baseBoard = board.map((e) => ({ ...e }));
+    this.activeBoard = board.map((e) => ({ ...e }));
+
+    const fullBreach = snapshot.phase === 'summary';
+    const { roundsCleared, grazes } = summarizeRunHistory(snapshot.history);
+    const totalTimeS = Math.max(0, snapshot.totalTimeElapsedS);
+
+    this.currentEntry = {
+      initials: 'YOU',
+      score: Math.round(snapshot.bankedScore),
+      fullBreach,
+      roundsCleared,
+      grazes,
+      totalTimeS,
+      seedKey: snapshot.seedKey,
+      timestamp: Date.now(),
+    };
+
+    this.backdrop.dataset.outcome = fullBreach ? 'breach' : 'caught';
+    this.outcomeTag.textContent = fullBreach
+      ? 'FULL BREACH x2'
+      : `CAUGHT IN ROUND ${snapshot.round}`;
+    this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
+    this.deltaEl.textContent = computeRankDeltaText(this.currentEntry.score, this.baseBoard);
+    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${grazes} GRAZES  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
+
+    this.storyText = formatRunStoryGrid(
+      snapshot.history,
+      snapshot.seedKey,
+      this.currentEntry.score,
+      totalTimeS,
+      fullBreach,
+    );
+    this.storyPre.textContent = this.storyText;
+    this.copyBtn.textContent = 'COPY';
+    this.copyBtn.dataset.copied = 'false';
+
+    const qualified = qualifiesForTop5(this.currentEntry.score, this.baseBoard);
+    this.initialsSection.hidden = !qualified;
+    this.savedNote.hidden = true;
+    this.saveInitialsBtn.disabled = false;
+    this.initialsInput.disabled = false;
+    this.initialsInput.value = '';
+    if (qualified) {
+      const rank = computeProjectedRank(this.currentEntry.score, this.baseBoard);
+      const label = this.initialsSection.querySelector('.proof-initials-label');
+      if (label) label.textContent = `RANK #${rank} — ENTER 3-LETTER INITIALS`;
+    }
+
+    const baseUrl = typeof window !== 'undefined' ? window.location.href : 'https://mirror-breach.app/';
+    const shareUrl = buildResultShareUrl(baseUrl, this.currentEntry);
+    try {
+      drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4);
+      this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
+    } catch {
+      this.qrMeta.textContent = 'QR UNAVAILABLE';
+    }
+
+    this.renderBoard(this.activeBoard, null);
+    this.backdrop.hidden = false;
+  }
+
+  hide(): void {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.backdrop.hidden = true;
+    this.initialsInput.blur();
+    if (this.copyResetTimer !== null) {
+      window.clearTimeout(this.copyResetTimer);
+      this.copyResetTimer = null;
+    }
+  }
+
+  private commitInitials(): void {
+    if (!this.currentEntry || this.entrySaved) return;
+    const initials = sanitizeInitials(this.initialsInput.value);
+    const savedEntry: LeaderboardEntry = {
+      ...this.currentEntry,
+      initials,
+      timestamp: Date.now(),
+    };
+    const nextBoard = insertLeaderboardEntry(this.baseBoard, savedEntry);
+    saveLeaderboard(savedEntry.seedKey, nextBoard);
+    this.activeBoard = nextBoard;
+    this.entrySaved = true;
+
+    this.initialsInput.value = initials;
+    this.initialsInput.disabled = true;
+    this.initialsInput.blur();
+    this.saveInitialsBtn.disabled = true;
+    this.savedNote.textContent = `SAVED ${initials} TO ${savedEntry.seedKey}`;
+    this.savedNote.hidden = false;
+
+    this.renderBoard(nextBoard, savedEntry.timestamp);
+    this.callbacks.onLeaderboardUpdated(savedEntry.seedKey, nextBoard);
+  }
+
+  private async copyStoryGrid(): Promise<void> {
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(this.storyText);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = this.storyText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+
+    this.copyBtn.textContent = ok ? 'COPIED' : 'SELECT';
+    this.copyBtn.dataset.copied = ok ? 'true' : 'false';
+    if (this.copyResetTimer !== null) {
+      window.clearTimeout(this.copyResetTimer);
+    }
+    this.copyResetTimer = window.setTimeout(() => {
+      this.copyBtn.textContent = 'COPY';
+      this.copyBtn.dataset.copied = 'false';
+      this.copyResetTimer = null;
+    }, 1800);
+  }
+
+  private renderBoard(board: readonly LeaderboardEntry[], highlightTs: number | null): void {
+    this.boardList.innerHTML = '';
+    for (let i = 0; i < board.length; i++) {
+      const entry = board[i]!;
+      const li = document.createElement('li');
+      const isHighlight = highlightTs !== null && entry.timestamp === highlightTs;
+      li.className = isHighlight ? 'proof-lb-row is-you' : i === 0 ? 'proof-lb-row is-first' : 'proof-lb-row';
+
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = `#${i + 1}`;
+
+      const initials = document.createElement('span');
+      initials.className = 'lb-initials';
+      initials.textContent = entry.initials;
+
+      const score = document.createElement('span');
+      score.className = 'lb-score';
+      score.textContent = entry.score.toLocaleString('en-US');
+
+      li.append(rank, initials, score);
+      this.boardList.appendChild(li);
+    }
+  }
+}
