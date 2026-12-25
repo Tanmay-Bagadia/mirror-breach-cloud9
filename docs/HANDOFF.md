@@ -2,24 +2,31 @@
 
 ## Current State
 - **Last Completed Milestone:** Milestone 0: Setup & Plan (`docs/PLAN.md`)
-- **Next Milestone:** Milestone 1 — Project Scaffold, Types, Seeded Arena & 4-Corner Rotation
-- **Build / Test Baseline:** Not yet initialized (no `package.json` yet; Milestone 1 scaffolds Vite + TS + Vitest)
+- **Next Milestone:** Milestone 1 — Project Scaffold, CI, Types, Seeded Arena & 4-Corner Rotation
+- **Build / Test Baseline:** Not yet initialized (no `package.json` yet; Milestone 1 scaffolds Vite + TS + Vitest + CI)
 
-## Verified Workspace Files & Skills
+## Model Routing & Discipline Rules (Helium-First — No Neon, Zero Flash)
+- **Helium (xhigh):** Milestone 0 (`docs/PLAN.md`), Milestone 2 (engine, 2D ray-cast, 30Hz ghosts), Milestone 3 initial visual-match pass.
+- **Helium (High):** Milestone 1 (scaffold + CI), Milestone 3 tweaks, Milestone 4 (Web Audio), Milestone 5 (HUD, Attract Mode, QR).
+- **Hydrogen (High):** Rate-limit fallback only (never below High for code; zero Flash).
+- **JetBrains WebStorm + Air/Junie:** Mandatory post-milestone review, Vitest hardening, and geometry audit.
+- **Milestone 2+ Standing Rule:** Use `test-driven-development` (failing Vitest invariant first) and `systematic-debugging` on any failure.
+
+## Verified Workspace Files & Active Skills (7/7)
 - **Root & Docs:** `LICENSE`, `README.md`, `skills-lock.json`, `docs/SPEC.md`, `docs/PLAN.md`, `docs/HANDOFF.md`, `docs/SKILLS_INSTALL_LIST.md`, `docs/PLAYBOOK_SUMMARY.md`, `docs/ANTIGRAVITY_PROMPTS_AND_TOKENS.md`, `docs/references/`
-- **Installed `.agents/skills/` (5/5 cap):** `canvas-math-synth`, `game-superpowers`, `writing-plans`, `verification-before-completion`, `frontend-design`
+- **Active `.agents/skills/`:** `canvas-math-synth`, `game-superpowers`, `writing-plans`, `verification-before-completion`, `frontend-design`, `test-driven-development`, `systematic-debugging`
 
 ## Key Locked Interfaces & File Paths (`docs/PLAN.md`)
-- **Headless Engine (`src/engine/`, ZERO DOM/Canvas/Audio):** `types.ts` (`WORLD_WIDTH=1280`, `WORLD_HEIGHT=720`, `FIXED_DT=1/120`, `GhostTuple`, `ArenaLayout`, `EngineSnapshot`, `SimulationEvent`), `rng.ts` (`mulberry32`, `getHourlySeedKey`), `arena.ts` (`CORNER_ROTATION`, `generateArena`, `isArenaReachable`), `raycast.ts` (`computeVisibilityCone`, `hasLineOfSight`), `ghost.ts` (`GhostRecorder`, `samplePingPongFrame`), `physics.ts` (`classifyConeHit`, `movePlayerWithPillars`, `computeRoundScore`), `simulation.ts` (`MirrorBreachSimulation`, `computeAttractInput`), `leaderboard.ts`.
+- **Headless Engine (`src/engine/`, ZERO DOM/Canvas/Audio):** `types.ts` (`WORLD_WIDTH=1280`, `WORLD_HEIGHT=720`, `FIXED_DT=1/120`, `GhostTuple`, `ArenaLayout`, `EngineSnapshot`, `SimulationEvent`), `rng.ts`, `arena.ts`, `raycast.ts`, `ghost.ts`, `physics.ts`, `simulation.ts`, `leaderboard.ts`.
 - **Render / Audio / UI:** `src/render/` (`palette.ts`, `sprites.ts`, `effects.ts`, `renderer.ts`, `qr.ts`), `src/audio/synth.ts` (`SoundEngine`), `src/ui/` (`hud.ts`, `proofCard.ts`), `src/main.ts`.
-- **Vitest Suite (`tests/`, run with `--reporter=dot`):** `rotation.test.ts`, `seed.test.ts`, `raycast.test.ts`, `hitbox.test.ts`, `ghost.test.ts`, `simulation.test.ts`.
+- **Vitest Suite (`tests/`, `--reporter=dot`):** `rotation.test.ts`, `seed.test.ts`, `raycast.test.ts`, `hitbox.test.ts`, `ghost.test.ts`, `simulation.test.ts`.
 
-## Setup Blockers & Gotchas
-- **Commit Rule:** Follow `docs/COMMIT_RULES.md` for all local commits.
-- **Strict TS & Headless Boundary:** Enforce `noUncheckedIndexedAccess: true`; keep `src/engine/` pure Node/TS with zero browser globals.
-- **Hot-Loop Bans:** Zero `ctx.shadowBlur` in `src/render/` (use pre-baked glow sprites + `0.5x` `640×360` `'lighter'` bloom canvas); zero external image/audio files.
-- **Ghost & Cone Invariants:** `30Hz` recording (`GHOST_SAMPLE_STRIDE=4`, `<= 451` frames/round); `42°` lethal core inside `60°` ray-cast occluded cone; `1.2s` harmless wireframe warm-up.
-- **No blockers observed** during unpack or skill installation (`npx skills add`).
+## Gotchas & Invariants
+- Follow `docs/COMMIT_RULES.md`; enforce `noUncheckedIndexedAccess: true`; zero browser globals in `src/engine/`.
+- Zero `ctx.shadowBlur` in `src/render/` (use pre-baked glow sprites + `0.5x` `640×360` `'lighter'` bloom canvas); zero external assets.
+- `30Hz` recording (`GHOST_SAMPLE_STRIDE=4`, `<= 451` frames/round); `42°` lethal core inside `60°` occluded cone; `1.2s` warm-up.
 
-## Next Chat Entry Point
-- Open a fresh Antigravity chat in **Fast/Execution Mode with Helium (High)** (strictly **Neon (High) + Helium (High)** only — zero Flash, zero Hydrogen; never drop Helium below High for code; reserve **Neon (High)** for planning, Milestone 2 physics/ray-cast, and Milestone 3's initial visual match), read `docs/HANDOFF.md` + `docs/PLAN.md` (Milestone 1) + `docs/SPEC.md`, and execute **Milestone 1** (Tasks 1.1–1.2: `package.json`, `tsconfig.json`, `vitest.config.ts`, `src/engine/types.ts`, `rng.ts`, `arena.ts`, `tests/rotation.test.ts`, `tests/seed.test.ts`) verified by `npx vitest run --reporter=dot`.
+## Next Chat Entry Point (Milestone 1)
+- Open a fresh Antigravity chat in **Fast / Execution Mode with Helium (High)** (fallback only: **Hydrogen (High)**).
+- Read `docs/HANDOFF.md` + `docs/PLAN.md` (Milestone 1) + `docs/SPEC.md` and execute **Milestone 1** (Vite + strict TS + Vitest + CI, `src/engine/types.ts`, `rng.ts`, `arena.ts`, `tests/rotation.test.ts`, `tests/seed.test.ts`).
+- Verify with `npx vitest run --reporter=dot`, `npm run typecheck`, and `npm run build`; then run WebStorm + Air/Junie post-milestone review.
