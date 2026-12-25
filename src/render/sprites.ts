@@ -403,10 +403,7 @@ export function bakeArenaBackdrop(
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillText(`PLAN // ${seedKey}`, 20, 14);
-  ctx.textAlign = 'right';
-  ctx.fillText('1:1 ARCHITECTURAL VAULT  [1280×720]', WORLD_WIDTH - 20, 14);
   ctx.textBaseline = 'bottom';
-  ctx.textAlign = 'left';
   ctx.fillText('ELEV +4.5% EXTRUSION', 20, WORLD_HEIGHT - 12);
   ctx.textAlign = 'right';
   ctx.fillText('DAYLIGHT SPEC // C9', WORLD_WIDTH - 20, WORLD_HEIGHT - 12);

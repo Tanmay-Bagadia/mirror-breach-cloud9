@@ -1,4 +1,6 @@
 import { TOTAL_ROUNDS, type EngineSnapshot } from '../engine/types';
+import { formatSeconds } from '../time';
+import { notifyBoard } from './board';
 import {
   buildResultShareUrl,
   cleanInitialsInput,
@@ -42,6 +44,7 @@ export class ProofCardOverlay {
   private readonly copyBtn: HTMLButtonElement;
   private readonly copyLinkBtn: HTMLButtonElement;
   private readonly retryBtn: HTMLButtonElement;
+  private readonly watchBtn: HTMLButtonElement;
   private readonly qrFrame: HTMLElement;
   private readonly qrCanvas: HTMLCanvasElement;
   private readonly qrMeta: HTMLElement;
@@ -105,6 +108,7 @@ export class ProofCardOverlay {
 
           <div class="proof-actions">
             <button type="button" class="proof-btn proof-retry-btn">RETRY <kbd>R</kbd></button>
+            <button type="button" class="proof-btn proof-watch-btn" hidden>WATCH LIVE DEMO</button>
           </div>
         </div>
 
@@ -141,6 +145,8 @@ export class ProofCardOverlay {
     this.copyBtn = this.backdrop.querySelector('.proof-copy-btn')!;
     this.copyLinkBtn = this.backdrop.querySelector('.proof-copy-link-btn')!;
     this.retryBtn = this.backdrop.querySelector('.proof-retry-btn')!;
+    this.watchBtn = this.backdrop.querySelector('.proof-watch-btn')!;
+    this.watchBtn.addEventListener('click', () => this.hide());
     this.qrFrame = this.backdrop.querySelector('.proof-qr-frame')!;
     this.qrCanvas = this.backdrop.querySelector('.proof-qr-canvas')!;
     this.qrMeta = this.backdrop.querySelector('.proof-qr-meta')!;
@@ -228,6 +234,7 @@ export class ProofCardOverlay {
     this.qrFrame.hidden = true;
     this.boardBox.hidden = true;
     this.retryBtn.innerHTML = 'PLAY NOW';
+    this.watchBtn.hidden = false;
     this.syncSharedControls();
     this.backdrop.hidden = false;
   }
@@ -241,6 +248,7 @@ export class ProofCardOverlay {
     this.copyLinkBtn.disabled = true;
     this.entrySaved = false;
     this.card.classList.remove('proof-card--shared');
+    this.watchBtn.hidden = true;
     this.playNote.hidden = true;
     this.retryBtn.hidden = false;
     this.retryBtn.disabled = false;
@@ -271,11 +279,14 @@ export class ProofCardOverlay {
       ? 'FULL BREACH x2'
       : (snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`);
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
-    this.deltaEl.textContent =
-      this.baseBoard.length === 0 && this.currentEntry.score === 0
-        ? 'GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1'
-        : computeRankDeltaText(this.currentEntry, this.baseBoard);
-    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${totalTimeS.toFixed(1)}s elapsed  |  SEED ${snapshot.seedKey}`;
+    if (this.currentEntry.score === 0 && snapshot.comboMult > 1) {
+      this.deltaEl.textContent = `GRAZES BOOST x${snapshot.comboMult} · BANK: SHARD +300 OR CORE → EXIT`;
+    } else if (this.baseBoard.length === 0 && this.currentEntry.score === 0) {
+      this.deltaEl.textContent = 'GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1';
+    } else {
+      this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, this.baseBoard);
+    }
+    this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${formatSeconds(totalTimeS, true)}s elapsed  |  SEED ${snapshot.seedKey}`;
 
     const storyStatus = fullBreach
       ? 'CLEAR'
@@ -395,6 +406,7 @@ export class ProofCardOverlay {
     this.initialsInput.blur();
     this.saveInitialsBtn.disabled = true;
     if (persisted) {
+      notifyBoard(savedEntry.seedKey);
       this.savedNote.textContent = `SAVED ${initials} TO ${savedEntry.seedKey}`;
       this.savedNote.dataset.warning = 'false';
     } else {

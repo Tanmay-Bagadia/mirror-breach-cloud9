@@ -1,4 +1,5 @@
 import { TOTAL_ROUNDS, type RoundHistoryEntry, type RoundNumber } from '../engine/types';
+import { formatSeconds } from '../time';
 
 export interface LeaderboardEntry {
   readonly initials: string;
@@ -30,7 +31,7 @@ const MAX_SHARED_SCORE = 1_000_000;
 const MAX_SHARED_GRAZES = 999;
 
 export const LEADERBOARD_LIMIT = 5;
-export const EMPTY_LEADERBOARD_TEXT = 'NO BREACHES RECORDED YET — CLAIM #1';
+export const EMPTY_LEADERBOARD_TEXT = 'NO BREACHES YET — CLAIM #1';
 const STORAGE_PREFIX = 'mirror-breach:lb:';
 
 export function cleanInitialsInput(raw: string): string {
@@ -244,7 +245,7 @@ export function formatRunStoryGrid(
 
   const totalGrazes = history.reduce((sum, entry) => sum + entry.grazes, 0);
   const lines: string[] = [
-    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${endReason} (${totalTimeS.toFixed(1)}s / ⚡${totalGrazes})`,
+    `MIRROR BREACH ${seedKey} ${totalScore.toLocaleString('en-US')}pts ${endReason} (${formatSeconds(totalTimeS, true)}s / ⚡${totalGrazes})`,
   ];
 
   for (let r = 1; r <= TOTAL_ROUNDS; r++) {
@@ -255,10 +256,10 @@ export function formatRunStoryGrid(
       continue;
     }
     const statusIcon = rec.cleared ? '🟩' : '🟥';
-    const shards = rec.shardsCollected > 0 ? '◆'.repeat(Math.min(3, rec.shardsCollected)) : '◇';
+    const diamonds = Math.min(3, rec.shardsCollected) + Number(rec.cleared);
     const grazeText = `⚡${rec.grazes}`;
-    const timeText = `${Math.max(0, rec.secondsRemaining).toFixed(1)}s left`;
-    lines.push(`R${round} ${statusIcon} ${shards} ${grazeText} ${timeText}`);
+    const timeText = `${formatSeconds(rec.secondsRemaining)}s left`;
+    lines.push(`R${round} ${statusIcon} ${'◆'.repeat(diamonds) || '◇'} ${grazeText} ${timeText}`);
   }
 
   return lines.join('\n');

@@ -7,6 +7,7 @@ import {
   type EngineSnapshot,
   type InputState,
 } from './engine/types';
+import { GamepadInput } from './input/gamepad';
 import { watchDevicePixelRatio } from './render/bootstrap';
 import { HitStopController } from './render/effects';
 import { CanvasRenderer } from './render/renderer';
@@ -70,6 +71,7 @@ function syncLeaderboard(seedKey: string): void {
 }
 
 const heldKeys = new Set<string>();
+const gamepad = new GamepadInput();
 let dashQueued = false;
 const idle = new InactivityTracker(ATTRACT_IDLE_S * 1000, performance.now());
 let lastWallMs = performance.now();
@@ -119,6 +121,10 @@ function readPlayerInput(): InputState {
   if (heldKeys.has('KeyD') || heldKeys.has('ArrowRight')) moveX += 1;
   if (heldKeys.has('KeyW') || heldKeys.has('ArrowUp')) moveY -= 1;
   if (heldKeys.has('KeyS') || heldKeys.has('ArrowDown')) moveY += 1;
+  if (!heldKeys.size && !restrictedPointerMedia.matches) {
+    moveX = gamepad.moveX;
+    moveY = gamepad.moveY;
+  }
   return { moveX, moveY, dash: dashQueued };
 }
 
@@ -159,7 +165,9 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
     instantRestart();
     return;
   }
-  if (
+  if (MOVEMENT_CODES.has(event.code) && target?.matches?.('button') && sim.getSnapshot().phase === 'playing') {
+    target.blur();
+  } else if (
     event.key === 'Tab' ||
     target?.matches?.('button, input, textarea, select, a[href], [contenteditable="true"]')
   ) {
@@ -254,6 +262,24 @@ function tick(_rafNowMs: number): void {
   const unscaledDtS = Math.max(0, Math.min(MAX_FRAME_DT, Number.isFinite(rawDtS) ? rawDtS : 0));
 
   let currentSnap = sim.getSnapshot();
+  gamepad.poll();
+  if (
+    !restrictedPointerMedia.matches && !proofCard.isSharedResult() && !proofCard.isTypingInitials() &&
+    (gamepad.moveX || gamepad.moveY || gamepad.dash || gamepad.reset)
+  ) {
+    const focused = document.activeElement as HTMLElement | null;
+    if (focused?.matches('button') && (currentSnap.phase === 'playing' || currentSnap.isAttract || gamepad.reset)) {
+      focused.blur();
+    }
+    if (gamepad.reset || currentSnap.isAttract) {
+      sound.unlock();
+      instantRestart();
+      currentSnap = sim.getSnapshot();
+    } else if (currentSnap.phase === 'playing') {
+      idle.touch(wallNowMs);
+      if (gamepad.dash) dashQueued = true;
+    }
+  }
   const prevSeedKey = currentSnap.seedKey;
   currentSnap = maybeRefreshAttractSeed(sim, currentSnap, getHourlySeedKey());
   if (currentSnap.seedKey !== prevSeedKey) {
@@ -324,7 +350,7 @@ function tick(_rafNowMs: number): void {
     handleResize();
   }
   renderer.render(nextSnap, nextSnap.renderAlpha, unscaledDtS);
-  hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
+  hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult(), gamepad.connected);
 
   requestAnimationFrame(tick);
 }

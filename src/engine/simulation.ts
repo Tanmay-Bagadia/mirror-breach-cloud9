@@ -20,6 +20,7 @@ import {
   MAX_COMBO_MULT,
   MAX_FRAME_DT,
   PHASE_GRAZE_POINTS,
+  PLAYER_SPEED_PX_S,
   PLAYER_VISUAL_RADIUS,
   REWIND_DURATION_S,
   ROUND_DURATION_S,
@@ -94,7 +95,7 @@ function computeDemoCellHazard(
   if (tHit === 'lethal') cost += 500;
   else if (tHit === 'graze') cost += 160;
 
-  if (sampleTimeS >= GHOST_WARMUP_S) {
+  if (arena.round === 2 || sampleTimeS >= GHOST_WARMUP_S) {
     for (const track of ghostTracks) {
       const sample = samplePingPongFrame(track, sampleTimeS);
       const gd = Math.hypot(x - sample.pos.x, y - sample.pos.y);
@@ -108,7 +109,7 @@ function computeDemoCellHazard(
   return cost;
 }
 
-/** Lightweight once-per-leg demo waypoint planner invoked only after an attract failure. */
+/** Lightweight once-per-leg demo waypoint planner. */
 function planDemoWaypoints(
   arena: ArenaLayout,
   startPos: Vec2,
@@ -174,7 +175,7 @@ function planDemoWaypoints(
       }
 
       const edgeLen = Math.hypot(dx, dy);
-      const nextTravel = curTravel + (edgeLen * DEMO_GRID_CELL) / 320;
+      const nextTravel = curTravel + (edgeLen * DEMO_GRID_CELL) / PLAYER_SPEED_PX_S;
       const sampleTimeS = roundElapsedS + nextTravel;
       let stepCost = edgeLen + computeDemoCellHazard(arena, turret, ghostTracks, px, py, sampleTimeS);
       if (nextTravel < 0.35) {
@@ -277,6 +278,30 @@ function makeTurret(arena: ArenaLayout): MutableTurret {
       arena.pillars,
     ),
   };
+}
+
+function recordDemoGhost(seedKey: string, attempt: number): GhostTrack {
+  const arena = generateArena(seedKey, 1);
+  const turret = makeTurret(arena);
+  const recorder = new GhostRecorder();
+  // Change crossing times on retries instead of replaying the same collision forever.
+  const speed = PLAYER_SPEED_PX_S * (1 - (attempt % 3) * 0.2);
+  let pos = arena.spawn;
+  let tick = 0;
+  for (const goal of [arena.coreSpawn, arena.exit]) {
+    const path = planDemoWaypoints(arena, pos, goal, turret, [], tick * FIXED_DT);
+    for (const point of path) {
+      const dx = point.x - pos.x;
+      const dy = point.y - pos.y;
+      const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+      const ticks = Math.ceil(Math.hypot(dx, dy) / (speed * FIXED_DT));
+      for (let i = 0; i < ticks; i++) {
+        recorder.recordTick(tick++, { x: pos.x + dx * i / ticks, y: pos.y + dy * i / ticks }, angle);
+      }
+      pos = point;
+    }
+  }
+  return recorder.finalize(1, tick * FIXED_DT);
 }
 
 export class MirrorBreachSimulation {
@@ -422,13 +447,12 @@ export class MirrorBreachSimulation {
   }
 
   private resetRunState(): void {
-    this.round = 1;
     this.totalTimeElapsedS = 0;
     this.accumulator = 0;
     this.bankedScore = 0;
     this.comboMult = 1;
     this.totalUncollectedShards = 0;
-    this.ghostTracks = [];
+    this.ghostTracks = this.isAttract ? [recordDemoGhost(this.seedKey, this.attractFailures)] : [];
     this.history = [];
     this.events = [];
     this.hitstopTimerS = 0;
@@ -443,7 +467,11 @@ export class MirrorBreachSimulation {
     this.fullBreachSettled = false;
     this.bannerText = null;
     this.demoWaypoints = [];
-    this.setupRound(1);
+    this.setupRound(this.isAttract ? 2 : 1);
+  }
+
+  private get ghostWarmupS(): number {
+    return this.isAttract && this.round === 2 ? 0 : GHOST_WARMUP_S;
   }
 
   private setupRound(round: RoundNumber): void {
@@ -486,8 +514,8 @@ export class MirrorBreachSimulation {
         prevPos: sample.pos,
         angleDeg: sample.angleDeg,
         isDashing: sampleGhostDashState(track, 0),
-        warmupRemainingS: GHOST_WARMUP_S,
-        isWarmingUp: true,
+        warmupRemainingS: this.ghostWarmupS,
+        isWarmingUp: this.ghostWarmupS > 0,
         grazeCooldownS: 0,
         conePolygon: computeVisibilityCone(
           sample.pos,
@@ -500,7 +528,7 @@ export class MirrorBreachSimulation {
     });
 
     this.demoWaypoints =
-      this.isAttract && this.attractFailures >= 1
+      this.isAttract
         ? planDemoWaypoints(
             this.arena,
             this.playerPos,
@@ -761,8 +789,8 @@ export class MirrorBreachSimulation {
       ghost.pos = sample.pos;
       ghost.angleDeg = sample.angleDeg;
       ghost.isDashing = sampleGhostDashState(track, this.roundElapsedS);
-      ghost.warmupRemainingS = Math.max(0, GHOST_WARMUP_S - this.roundElapsedS);
-      ghost.isWarmingUp = this.roundElapsedS + EPS < GHOST_WARMUP_S;
+      ghost.warmupRemainingS = Math.max(0, this.ghostWarmupS - this.roundElapsedS);
+      ghost.isWarmingUp = this.roundElapsedS + EPS < this.ghostWarmupS;
       ghost.grazeCooldownS = Math.max(0, ghost.grazeCooldownS - FIXED_DT);
       ghost.conePolygon = computeVisibilityCone(
         ghost.pos,
@@ -789,7 +817,7 @@ export class MirrorBreachSimulation {
       item.collected = true;
       if (item.kind === 'core') {
         this.coreCollected = true;
-        if (this.isAttract && this.attractFailures >= 1) {
+        if (this.isAttract) {
           this.demoWaypoints = planDemoWaypoints(
             this.arena,
             this.playerPos,
@@ -1008,6 +1036,9 @@ export function computeAttractInput(snapshot: EngineSnapshot): InputState {
     if (len <= 1e-3) return { moveX: 0, moveY: 0 };
     const ux = dx / len;
     const uy = dy / len;
+    if (snapshot.lockOnProgress > 0 && snapshot.dashCooldownRemainingS === 0) {
+      return { moveX: ux, moveY: uy, dash: true };
+    }
     const probeDist = Math.min(len, 42);
     const probe = {
       x: snapshot.playerPos.x + ux * probeDist,

@@ -1,4 +1,5 @@
 import { WORLD_HEIGHT, WORLD_WIDTH, type GhostTuple, type Rect, type Vec2 } from '../engine/types';
+import { displayTenths } from '../time';
 import { hexToRgba, PALETTE } from './palette';
 
 export const RIBBON_CAPACITY = 20;
@@ -353,9 +354,9 @@ export function interpolatePos(prev: Vec2, next: Vec2, alpha: number): Vec2 {
 }
 
 export function formatRoundTimer(secondsRemaining: number): string {
-  const clamped = Math.max(0, Number.isFinite(secondsRemaining) ? secondsRemaining : 0);
-  const whole = Math.floor(clamped);
-  const tenths = Math.floor((clamped - whole) * 10 + 1e-6);
+  const ticks = displayTenths(secondsRemaining);
+  const whole = Math.floor(ticks / 10);
+  const tenths = ticks % 10;
   const mins = Math.floor(whole / 60);
   const secs = whole % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;

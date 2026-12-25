@@ -10,6 +10,7 @@ export interface HudCallbacks {
 export class HudOverlay {
   private readonly topBar: HTMLElement;
   private readonly roundMeta: HTMLElement;
+  private readonly gamepadBadge: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly timerValue: HTMLElement;
   private readonly timerPod: HTMLElement;
@@ -35,7 +36,7 @@ export class HudOverlay {
   private lastMuted: boolean | null = null;
 
   constructor(
-    topRoot: HTMLElement,
+    private readonly topRoot: HTMLElement,
     stageRoot: HTMLElement,
     callbacks: HudCallbacks,
   ) {
@@ -43,7 +44,7 @@ export class HudOverlay {
     this.topBar.className = 'hud-topbar';
     this.topBar.innerHTML = `
       <div class="hud-left">
-        <div class="hud-title">MIRROR BREACH</div>
+        <div class="hud-title">MIRROR BREACH <span class="hud-gamepad" hidden>GAMEPAD READY</span></div>
         <div class="hud-meta-row">
           <span class="hud-round-meta">ROUND 1/${TOTAL_ROUNDS}</span>
           <button type="button" class="hud-mute-btn" aria-label="Toggle audio mute">
@@ -71,7 +72,6 @@ export class HudOverlay {
           </div>
           <div class="hud-pace-track">
             <div class="hud-pace-fill"></div>
-            <div class="hud-pace-marker"></div>
           </div>
         </div>
       </div>
@@ -86,6 +86,7 @@ export class HudOverlay {
     topRoot.appendChild(this.topBar);
 
     this.roundMeta = this.topBar.querySelector('.hud-round-meta')!;
+    this.gamepadBadge = this.topBar.querySelector('.hud-gamepad')!;
     this.muteBtn = this.topBar.querySelector('.hud-mute-btn')!;
     this.timerValue = this.topBar.querySelector('.hud-timer-value')!;
     this.timerPod = this.topBar.querySelector('.hud-timer-pod')!;
@@ -147,7 +148,11 @@ export class HudOverlay {
     board: readonly LeaderboardEntry[],
     muted: boolean,
     sharedResultVisible = false,
+    gamepadConnected = false,
   ): void {
+    this.topRoot.dataset.shared = String(sharedResultVisible);
+    this.topRoot.inert = sharedResultVisible;
+    this.gamepadBadge.hidden = !gamepadConnected;
     this.topBar.dataset.mode = snapshot.isAttract ? 'attract' : 'player';
     const modeTag = snapshot.isAttract ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
     this.roundMeta.textContent = `R${snapshot.round}/${TOTAL_ROUNDS}  ${modeTag}`;
@@ -168,34 +173,25 @@ export class HudOverlay {
     this.scoreLabel.textContent = snapshot.isAttract ? 'DEMO SCORE' : 'SCORE';
 
     const recordScore = board[0]?.score;
+    const score = Math.max(0, snapshot.bankedScore);
+    const target = Math.max(1, recordScore ?? score);
+    const full = score >= target;
+    this.paceFill.style.width = full ? '100.0%' : `${(100 * score / target).toFixed(1)}%`;
+    this.paceFill.dataset.full = String(full);
+    this.paceFill.dataset.leading = String(!snapshot.isAttract && score > (recordScore ?? 0));
     if (snapshot.isAttract) {
-      const demoScore = Math.max(0, snapshot.bankedScore);
-      const target = Math.max(1, recordScore ?? demoScore);
-      const pct = Math.min(100, (demoScore / target) * 100);
       this.paceTitle.textContent = 'DEMO PACE';
-      this.paceFill.style.width = `${pct.toFixed(1)}%`;
-      this.paceFill.dataset.leading = 'false';
       this.paceLabel.textContent = recordScore === undefined
-        ? `${demoScore.toLocaleString('en-US')} PTS`
-        : `${demoScore.toLocaleString('en-US')} / ${Math.max(1, recordScore).toLocaleString('en-US')}`;
+        ? `${score.toLocaleString('en-US')} PTS`
+        : `${score.toLocaleString('en-US')} / ${target.toLocaleString('en-US')}`;
     } else if (recordScore === undefined) {
-      const liveScore = Math.max(0, snapshot.bankedScore);
-      const target = Math.max(1, liveScore);
-      const pct = Math.min(100, (liveScore / target) * 100);
       this.paceTitle.textContent = 'VAULT RECORD: UNCLAIMED';
-      this.paceFill.style.width = `${pct.toFixed(1)}%`;
-      this.paceFill.dataset.leading = liveScore > 0 ? 'true' : 'false';
-      this.paceLabel.textContent = `${liveScore.toLocaleString('en-US')} PTS`;
+      this.paceLabel.textContent = `${score.toLocaleString('en-US')} PTS`;
     } else {
-      const topScore = Math.max(1, recordScore);
-      const pct = Math.min(100, Math.max(0, (snapshot.bankedScore / topScore) * 100));
-      const leading = snapshot.bankedScore > topScore;
       this.paceTitle.textContent = 'YOU vs #1 BOOTH';
-      this.paceFill.style.width = `${pct.toFixed(1)}%`;
-      this.paceFill.dataset.leading = leading ? 'true' : 'false';
-      this.paceLabel.textContent = leading
-        ? `NEW #1 (+${(snapshot.bankedScore - topScore).toLocaleString('en-US')})`
-        : `${snapshot.bankedScore.toLocaleString('en-US')} / ${topScore.toLocaleString('en-US')}`;
+      this.paceLabel.textContent = score > target
+        ? `NEW #1 (+${(score - target).toLocaleString('en-US')})`
+        : `${score.toLocaleString('en-US')} / ${target.toLocaleString('en-US')}`;
     }
 
     const dashCharge = Math.max(0, Math.min(1, snapshot.dashCooldownProgress));

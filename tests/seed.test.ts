@@ -128,7 +128,8 @@ describe('hourly seed PRNG and deterministic arena', () => {
       vi.setSystemTime(new Date('2026-12-25T10:00:05Z'));
       const refreshedDemo = maybeRefreshAttractSeed(sim, sim.getSnapshot(), getHourlySeedKey());
       expect(refreshedDemo.seedKey).toBe('2026-12-25-10');
-      expect(refreshedDemo.arena).toEqual(new MirrorBreachSimulation('2026-12-25-10').getSnapshot().arena);
+      expect(refreshedDemo.arena).toEqual(generateArena('2026-12-25-10', 2));
+      expect(refreshedDemo.ghosts).toHaveLength(1);
 
       // Human run started at 09:59Z stays pinned across 10:00Z
       vi.setSystemTime(new Date('2026-12-25T09:59:45Z'));

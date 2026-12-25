@@ -61,6 +61,7 @@ async function setupHarness(options: {
     clientHeight: options.frameHeight ?? 640,
   };
   const documentStub = {
+    activeElement: null as { matches: (selector: string) => boolean; blur: () => void } | null,
     getElementById: (id: string) => {
       if (id === 'game') return canvas;
       if (id === 'game-stage') return stage;
@@ -83,6 +84,8 @@ async function setupHarness(options: {
   };
 
   setGlobal('document', documentStub);
+  const pads: (Partial<Gamepad> | null)[] = [null];
+  setGlobal('navigator', { getGamepads: () => pads });
   setGlobal('window', windowStub);
   setGlobal('HTMLCanvasElement', TestCanvas);
   setGlobal('ResizeObserver', TestResizeObserver);
@@ -182,6 +185,19 @@ async function setupHarness(options: {
 
   return {
     cleanup,
+    windowStub,
+    documentStub,
+    padFrame: (axes: number[], pressed: number[] = []) => {
+      pads[1] = {
+        connected: true, axes,
+        buttons: Array.from({ length: 16 }, (_, i) => ({
+          pressed: pressed.includes(i), touched: false, value: Number(pressed.includes(i)),
+        })),
+      };
+      nowMs += 16;
+      frames.shift()?.(nowMs);
+      return rendered.snapshot!;
+    },
     canvasPointerDown: () => canvasListeners.get('pointerdown')?.(),
     frame,
     frames,
@@ -200,6 +216,110 @@ async function setupHarness(options: {
     windowListeners,
   };
 }
+
+it('boots the board route without starting a game or listening for player input', async () => {
+  const h = await setupHarness();
+  const mountBoard = vi.fn();
+  try {
+    h.windowStub.location.search = '?mode=board';
+    vi.doMock('../src/ui/board', () => ({ mountBoard }));
+    await import('../src/entry');
+    expect(mountBoard).toHaveBeenCalledOnce();
+    expect(h.frames).toHaveLength(0);
+    expect(h.windowListeners.has('keydown')).toBe(false);
+  } finally {
+    vi.doUnmock('../src/ui/board');
+    await h.cleanup();
+  }
+});
+
+it('releases audio focus on movement so the next Space dashes', async () => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    const button = { matches: (s: string) => s.includes('button'), blur: vi.fn() };
+    const press = (code: string, target?: unknown) => h.windowListeners.get('keydown')!({
+      code, target, preventDefault() {},
+    } as unknown as KeyboardEvent);
+    press('Space');
+    press('ArrowRight', button);
+    expect(button.blur).toHaveBeenCalledOnce();
+    press('Space');
+    h.setNow(16);
+    h.frames.shift()?.(16);
+    expect(h.rendered.snapshot?.isDashing).toBe(true);
+    expect(h.rendered.snapshot!.playerPos.x).toBeGreaterThan(110);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it.each([0, 5, 7])('starts on pad button %i without dashing until a fresh press', async (button) => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    const start = h.padFrame([], [button]);
+    expect(start).toMatchObject({ round: 1, ghosts: [], isAttract: false, isDashing: false });
+    expect(h.padFrame([], [button]).isDashing).toBe(false);
+    h.padFrame([]);
+    const audio = { matches: (s: string) => s.includes('button'), blur: vi.fn() };
+    h.documentStub.activeElement = audio;
+    expect(h.padFrame([], [button]).isDashing).toBe(true);
+    expect(audio.blur).toHaveBeenCalledOnce();
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it.each([3, 9])('resets only on a rising edge of pad button %i', async (button) => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    h.padFrame([], [0]);
+    h.padFrame([]);
+    h.padFrame([], [button]);
+    h.padFrame([], [button]);
+    expect(h.audioCalls.resets).toBe(2);
+    h.padFrame([]);
+    h.padFrame([], [button]);
+    expect(h.audioCalls.resets).toBe(3);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it('ignores stick drift through 0.22, then moves with the stick or D-pad', async () => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    expect(h.padFrame([0.22, 0]).isAttract).toBe(true);
+    const { x, y } = h.padFrame([0.23, 0]).playerPos;
+    expect(x).toBeGreaterThan(110);
+    expect(y).toBe(140);
+    const upLeft = h.padFrame([], [12, 14]).playerPos;
+    expect(upLeft.x).toBeLessThan(x);
+    expect(upLeft.y).toBeLessThan(y);
+    const { x: left, y: top } = upLeft;
+    const downRight = h.padFrame([], [13, 15]).playerPos;
+    expect(downRight.x).toBeGreaterThan(left);
+    expect(downRight.y).toBeGreaterThan(top);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it('does not start a run behind a snapshot or on a touch-only kiosk', async () => {
+  for (const pointerCoarse of [true, false]) {
+    const h = await setupHarness({ pointerCoarse });
+    try {
+      await import('../src/main');
+      h.setSharedResult(!pointerCoarse);
+      expect(h.padFrame([1, 0], [0, 9]).isAttract).toBe(true);
+    } finally {
+      await h.cleanup();
+    }
+  }
+});
 
 it('starts a human run from Attract with Space without a first-frame dash', async () => {
   const harness = await setupHarness();
@@ -233,6 +353,7 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
     harness.frames.shift()?.(30);
     expect(harness.rendered.snapshot?.phase).toBe('playing');
     expect(harness.rendered.snapshot?.isAttract).toBe(false);
+    expect(harness.rendered.snapshot).toMatchObject({ round: 1, ghosts: [] });
     expect(harness.rendered.snapshot?.isDashing).toBe(false);
     expect(harness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
   } finally {

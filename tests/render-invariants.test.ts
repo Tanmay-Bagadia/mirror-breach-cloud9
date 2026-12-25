@@ -59,6 +59,31 @@ function hasShadowBlurAccess(source: string, fileName = 'render.ts'): boolean {
 }
 
 describe('render invariants', () => {
+  it('prevents an implicit /favicon.ico fetch in the asset-free preview', () => {
+    const page = readFileSync(new URL('../../index.html', RENDER_DIR), 'utf8');
+    expect(page).toContain('rel="icon" href="data:');
+  });
+
+  it('does not extend the record marker past the pace track', () => {
+    const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
+    expect(css.match(/\.hud-pace-marker\s*\{[^}]*right:\s*-/)).toBeNull();
+  });
+  it('keeps the baked top-right corner clear for TOP 5 BOOTH', () => {
+    expect(readFileSync(new URL('sprites.ts', RENDER_DIR), 'utf8').includes('1:1 ARCHITECTURAL VAULT')).toBe(false);
+  });
+
+  it('insets the mobile arena border and dims the shared header', () => {
+    const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
+    const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
+    expect(mobile.match(/#arena-frame\s*\{[^}]*margin-inline:\s*(\d+)px/)?.[1] ?? '').toMatch(/^(8|9|10|11|12)$/);
+    expect(css.match(/#hud-root\[data-shared='true'\]\s*\{[^}]*opacity:\s*0\.\d+/)).not.toBeNull();
+  });
+
+  it('does not animate through a partial width once the pace target is met', () => {
+    const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
+    expect(css.match(/\.hud-pace-fill\[data-full='true'\]\s*\{[^}]*transition:\s*none/)).not.toBeNull();
+  });
+
   it.each([
     ['renamed context', 'renderer.shadowBlur = 0;'],
     ['whitespace around property access', 'renderer . shadowBlur = 0;'],

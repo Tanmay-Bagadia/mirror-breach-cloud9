@@ -1,0 +1,236 @@
+.board {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 2.5vmin;
+  height: 100vh;
+  height: 100dvh;
+  padding: 3.5vmin 4vw;
+  background-color: var(--mb-floor);
+  background-image:
+    linear-gradient(var(--mb-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mb-grid) 1px, transparent 1px);
+  background-size: 40px 40px;
+  font: 800 clamp(12px, 2.5vmin, 48px)/1 var(--mb-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.board-header,
+.board-feed {
+  display: flex;
+  align-items: center;
+  gap: 2vmin;
+}
+
+.board-header {
+  justify-content: space-between;
+}
+
+.board-brand,
+.board-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  letter-spacing: 0.09em;
+}
+
+.board-brand::before,
+.board-live::before {
+  content: '';
+  width: 0.85em;
+  height: 0.85em;
+  border: 0.1em solid var(--mb-ink);
+  background: var(--mb-blue);
+}
+
+.board h1 {
+  margin: 1vmin 0 0;
+  font: 950 min(7vw, 9vh)/0.95 var(--mb-display);
+  letter-spacing: -0.055em;
+}
+
+.board-meta {
+  display: grid;
+  justify-items: end;
+  gap: 1.5vmin;
+}
+
+.board-live {
+  border: 2px solid var(--mb-ink);
+  background: var(--mb-paper);
+  padding: 0.3em 0.6em;
+}
+
+.board-live::before {
+  background: var(--mb-crimson);
+  border-radius: 50%;
+}
+
+.board-table {
+  width: 100%;
+  height: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--mb-paper);
+  border: 0.35vmin solid var(--mb-ink);
+  box-shadow: 0.7vmin 0.7vmin 0 var(--mb-ink);
+  text-align: center;
+}
+
+.board-table thead {
+  height: 6vh;
+  color: var(--mb-paper);
+  background: var(--mb-ink);
+  letter-spacing: 0.06em;
+}
+
+.board-rank {
+  width: 12%;
+}
+
+.board-initials {
+  width: 19%;
+  text-align: left;
+  padding-left: 2vw;
+}
+
+.board-rounds {
+  width: 20%;
+}
+
+.board-grazes {
+  width: 15%;
+}
+
+.board-score {
+  text-align: right;
+  padding-right: 2vw;
+}
+
+.board-row {
+  border-top: max(1px, 0.2vmin) solid var(--mb-ink);
+  font-size: min(3.2vw, 5.6vh);
+  white-space: nowrap;
+}
+
+.board-row .board-initials,
+.board-row .board-score {
+  font-size: min(4.8vw, 8.2vh);
+  font-weight: 900;
+}
+
+.board-row .board-rank {
+  background: var(--mb-floor);
+  border-right: 2px solid var(--mb-ink);
+}
+
+.board-row:first-child:not(.is-empty) {
+  background: var(--mb-gold-soft);
+}
+
+.board-row:first-child:not(.is-empty) .board-rank,
+.board-bonus {
+  background: var(--mb-gold);
+  color: var(--mb-ink);
+}
+
+.board-bonus {
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 0.12em 0.2em;
+  font-size: 0.7em;
+  border: 0.08em solid;
+  vertical-align: middle;
+}
+
+.board-row.is-latest .board-initials {
+  box-shadow: inset 0.8vmin 0 var(--mb-blue);
+}
+
+.board-row.is-empty {
+  color: #696760;
+}
+
+.board-row.is-empty .board-initials {
+  font-size: 0.9em;
+  letter-spacing: 0.08em;
+}
+
+.board-feed {
+  background: var(--mb-blue-dark);
+  color: var(--mb-white);
+  font-size: min(3vw, 4.3vh);
+}
+
+.board-feed > span {
+  padding: 0.65em 1em;
+  background: var(--mb-blue);
+  color: var(--mb-ink);
+  letter-spacing: 0.08em;
+  font-size: 0.85em;
+}
+
+.board-feed::after {
+  content: '';
+  margin-left: auto;
+  width: 9vw;
+  align-self: stretch;
+  background: repeating-linear-gradient(-60deg, var(--mb-blue) 0 0.2em, transparent 0.2em 0.5em);
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .board {
+    gap: 3vh;
+    padding: 4vh 3vw;
+  }
+
+  .board-header {
+    display: grid;
+    gap: 2vh;
+  }
+
+  .board h1 {
+    font-size: 13vw;
+  }
+
+  .board-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 3.6vw;
+  }
+
+  .board-table thead {
+    font-size: 3vw;
+  }
+
+  .board-grazes,
+  .board-feed::after {
+    display: none;
+  }
+
+  .board-initials {
+    width: 22%;
+  }
+
+  .board-rounds {
+    width: 23%;
+  }
+
+  .board-row {
+    font-size: 4.4vw;
+  }
+
+  .board-row .board-initials,
+  .board-row .board-score {
+    font-size: 6.4vw;
+  }
+
+  .board-feed {
+    font-size: 4.5vw;
+    line-height: 1.2;
+  }
+
+  .board-latest {
+    padding: 0.35em 0;
+  }
+}

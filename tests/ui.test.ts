@@ -904,6 +904,69 @@ function makeSnapshot(overrides: Partial<EngineSnapshot>): EngineSnapshot {
 }
 
 describe('QR sizing stability, proof card validation, and HUD messaging', () => {
+  it.each([[10.58, '10.6', '4.4'], [10.45, '10.5', '4.5'], [10.5, '10.5', '4.5']] as const)(
+    'quantizes the frozen clock and Proof Card together at %ss', (remaining, left, elapsed) => {
+      const dom = makeFakeDom();
+      vi.stubGlobal('document', dom.doc);
+      try {
+        const root = document.createElement('div');
+        const hud = new HudOverlay(root, root, { onToggleMute: vi.fn(), onStartFromAttract: vi.fn() });
+        const card = new ProofCardOverlay(root, { onRetry: vi.fn(), onLeaderboardUpdated: vi.fn() });
+        const snap = makeSnapshot({
+          phase: 'caught', roundTimeRemainingS: remaining, totalTimeElapsedS: 15 - remaining,
+          history: [{ round: 1, cleared: false, secondsRemaining: remaining, grazes: 0, shardsCollected: 0, bankedScore: 0 }],
+        });
+        hud.update(snap, [], false);
+        card.show(snap, []);
+        expect(dom.byClass.get('.hud-timer-value')?.textContent).toBe(`00:${left}`);
+        expect(dom.byClass.get('.proof-story')?.textContent).toContain(`${left}s left`);
+        expect(dom.byClass.get('.proof-stats')?.textContent).toContain(`${elapsed}s elapsed`);
+        expect(dom.byClass.get('.proof-story')?.textContent).toContain(`(${elapsed}s /`);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it('shows controller readiness only while connected and fills demo pace immediately at or above the record', () => {
+    const dom = makeFakeDom();
+    vi.stubGlobal('document', dom.doc);
+    try {
+      const root = document.createElement('div');
+      const hud = new HudOverlay(root, root, { onToggleMute: vi.fn(), onStartFromAttract: vi.fn() });
+      const board = makeFixtureBoard('2026-12-25-09');
+      for (const score of [7100, 14200, 15000]) {
+        const connected = score === 14200;
+        hud.update(makeSnapshot({ isAttract: true, round: 2, bankedScore: score }), board, false, false, connected);
+        const fill = dom.byClass.get('.hud-pace-fill')!;
+        expect(fill.style.width).toBe(score < 14200 ? '50.0%' : '100.0%');
+        expect(fill.dataset.full).toBe(String(score >= 14200));
+        expect(dom.byClass.get('.hud-gamepad')?.hidden).toBe(!connected);
+        expect(dom.byClass.get('.hud-round-meta')?.textContent).toContain('R2/4');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('dismisses the read-only snapshot to watch the demo without requesting play', () => {
+    const dom = makeFakeDom();
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true, addEventListener: vi.fn() }) });
+    try {
+      const retry = vi.fn();
+      const card = new ProofCardOverlay(document.createElement('div'), { onRetry: retry, onLeaderboardUpdated: vi.fn() });
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 300, roundsCleared: 0, grazes: 1 });
+      const watch = dom.byClass.get('.proof-watch-btn');
+      expect(watch?.hidden).toBe(false);
+      watch!.dispatch('click');
+      expect(card.isVisible()).toBe(false);
+      expect(card.isSharedResult()).toBe(false);
+      expect(retry).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('keeps constant integer backing size and 4-module quiet zone across 20 V5/V4 alternations and clears on error', () => {
     const dom = makeFakeDom();
     const canvas = dom.makeEl('canvas');
@@ -1064,6 +1127,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       await Promise.resolve();
       await Promise.resolve();
       expect(writes[2]).toBe(storyText);
+      expect(storyText).toContain('R1 🟩 ◆');
       expect(writes[2]).not.toBe(expectedUrl);
       vi.advanceTimersByTime(1300);
       expect(linkButton.textContent).toBe('COPY LINK');
@@ -1320,12 +1384,14 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         .toEqual(['#1', 'AAA', 'R0', '300']);
 
       hud.update(snapshot, [row], false, true);
+      expect(topRoot.dataset.shared).toBe('true');
       expect(attract.hidden).toBe(true);
       expect(cta.hidden).toBe(true);
       hud.update(makeSnapshot({ isAttract: true, phase: 'rewinding', seedKey: row.seedKey }), [row], false, true);
       expect(attract.hidden).toBe(true);
       expect(cta.hidden).toBe(true);
       hud.update(snapshot, [row], false, false);
+      expect(topRoot.dataset.shared).toBe('false');
       expect(attract.hidden).toBe(false);
       expect(cta.hidden).toBe(false);
     } finally {
@@ -1343,8 +1409,12 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onRetry: () => {},
         onLeaderboardUpdated: () => {},
       });
-      card.show(makeSnapshot({ phase: 'caught', bankedScore: 0 }), []);
+      card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 1 }), []);
       expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1');
+      card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 3 }), []);
+      expect(dom.byClass.get('.proof-delta')?.textContent).toContain('GRAZES BOOST x3');
+      expect(dom.byClass.get('.proof-delta')?.textContent).toContain('SHARD +300 OR CORE → EXIT');
+      expect(EMPTY_LEADERBOARD_TEXT).toBe('NO BREACHES YET — CLAIM #1');
     } finally {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;

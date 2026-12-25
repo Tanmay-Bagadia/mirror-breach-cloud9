@@ -1,3 +1,5 @@
+@import './ui/board.css';
+
 :root {
   --mb-floor: #efece6;
   --mb-grid: #ddd7cc;
@@ -60,6 +62,10 @@ body {
   z-index: 20;
 }
 
+#hud-root[data-shared='true'] {
+  opacity: 0.35;
+}
+
 .game-stage {
   position: relative;
   display: grid;
@@ -117,6 +123,15 @@ body {
   letter-spacing: 0.06em;
   color: var(--mb-ink);
   line-height: 1;
+}
+
+.hud-gamepad {
+  padding: 3px 6px;
+  color: var(--mb-blue-dark);
+  border: 2px solid var(--mb-blue);
+  font-size: 11px;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
 .hud-title::before {
@@ -339,17 +354,12 @@ body {
   transition: width 120ms linear;
 }
 
-.hud-pace-fill[data-leading='true'] {
-  background-color: var(--mb-gold);
+.hud-pace-fill[data-full='true'] {
+  transition: none;
 }
 
-.hud-pace-marker {
-  position: absolute;
-  top: -3px;
-  right: -2px;
-  width: 4px;
-  height: 11px;
-  background-color: var(--mb-ink);
+.hud-pace-fill[data-leading='true'] {
+  background-color: var(--mb-gold);
 }
 
 .hud-right {
@@ -512,6 +522,7 @@ body {
 
 .attract-empty,
 .proof-lb-empty {
+  text-wrap: balance;
   padding: 10px 6px;
   background-color: var(--mb-floor);
   border: 1.5px dashed var(--mb-ink);
@@ -704,6 +715,7 @@ body {
 }
 
 .proof-delta {
+  text-wrap: balance;
   padding: 9px 14px;
   background-color: var(--mb-gold-soft);
   border: 2px solid var(--mb-ink);
@@ -822,7 +834,14 @@ body {
 
 .proof-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.proof-watch-btn {
+  font-size: 12px;
+  padding: 9px 12px;
 }
 
 .proof-btn {
@@ -1150,6 +1169,9 @@ body {
 }
 
 @media (max-width: 640px) {
+  #arena-frame {
+    margin-inline: 10px;
+  }
   .hud-topbar {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto auto;
@@ -1230,9 +1252,12 @@ body {
 
 @media (pointer: coarse), (max-width: 640px) {
   .attract-controls-hint,
-  .attract-prompt,
-  .proof-card--shared .proof-actions {
+  .attract-prompt {
     display: none;
+  }
+
+  .proof-watch-btn {
+    margin-inline: auto;
   }
 
   .attract-play-note {

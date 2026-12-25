@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { generateArena } from '../src/engine/arena';
+import { samplePingPongFrame } from '../src/engine/ghost';
 import { computeAttractInput, MirrorBreachSimulation } from '../src/engine/simulation';
 import {
   CLOSE_CALL_COOLDOWN_S,
@@ -18,6 +20,7 @@ import {
   MAX_FRAME_DT,
   PHASE_GRAZE_POINTS,
   PLAYER_SPEED_PX_S,
+  PLAYER_VISUAL_RADIUS,
   REWIND_DURATION_S,
   ROUND_DURATION_S,
   RUN_HARD_CAP_S,
@@ -88,6 +91,61 @@ describe('headless 120Hz simulation and state machine', () => {
       expect(snap.totalTimeElapsedS).toBe(0);
       expect(snap.roundTimeRemainingS).toBe(ROUND_DURATION_S);
     }
+  });
+
+  it('opens attract in R2 with a live deterministic GHOST 01 replay and an unclaimed core', () => {
+    const key = '2026-12-25-00';
+    const sim = new MirrorBreachSimulation(key);
+    sim.startAttractMode();
+    const first = sim.getSnapshot();
+    expect(first).toMatchObject({ phase: 'attract', isAttract: true, round: 2, coreCollected: false });
+    expect(first.arena).toEqual(generateArena(key, 2));
+    expect(first.collectibles.find((c) => c.kind === 'core')).toMatchObject({
+      collected: false, pos: first.arena.coreSpawn,
+    });
+    expect(first.ghostTracks).toHaveLength(1);
+    const track = first.ghostTracks[0]!;
+    expect(track.roundOrigin).toBe(1);
+    expect(track.durationS).toBeGreaterThan(0);
+    expect(first.ghosts).toHaveLength(1);
+    const ghost = first.ghosts[0]!;
+    expect(ghost).toMatchObject({ id: 'ghost-1', roundOrigin: 1, isWarmingUp: false, warmupRemainingS: 0 });
+    expect(ghost.conePolygon.length).toBeGreaterThan(2);
+    expect(ghost.pos).not.toEqual(first.playerPos);
+
+    const next = sim.stepFrame(MAX_FRAME_DT, computeAttractInput(first));
+    expect(next.ghosts[0]).toMatchObject({
+      isWarmingUp: false, warmupRemainingS: 0, pos: samplePingPongFrame(track, MAX_FRAME_DT).pos,
+    });
+    expect(next.ghosts[0]!.pos).not.toEqual(ghost.pos);
+    const { coreSpawn } = first.arena;
+    const coreDistance = (s: EngineSnapshot) => Math.hypot(s.playerPos.x - coreSpawn.x, s.playerPos.y - coreSpawn.y);
+    expect(coreDistance(next)).toBeLessThan(coreDistance(first));
+    sim.startAttractMode(key);
+    expect(sim.getSnapshot()).toEqual(first);
+    sim.startRun();
+    expect(sim.getSnapshot()).toEqual(new MirrorBreachSimulation(key).getSnapshot());
+  });
+
+  it('restores a live R2 demo after timeout, then picks up the visible core and exits', () => {
+    const sim = new MirrorBreachSimulation('2026-12-25-00');
+    sim.startAttractMode();
+    for (let i = 0; i < ROUND_DURATION_S / MAX_FRAME_DT; i++) {
+      sim.stepFrame(MAX_FRAME_DT, { moveX: 0, moveY: 0 });
+    }
+    let snap = sim.getSnapshot();
+    expect(snap).toMatchObject({ round: 2, phase: 'attract', totalTimeElapsedS: 0, coreCollected: false });
+    expect(snap.ghosts).toMatchObject([{ roundOrigin: 1, isWarmingUp: false }]);
+    const core = snap.arena.coreSpawn;
+    const events: SimulationEvent[] = [];
+    for (let i = 0; i < ROUND_DURATION_S * 60 && snap.phase === 'attract'; i++) {
+      snap = sim.stepFrame(1 / 60, computeAttractInput(snap));
+      events.push(...snap.events);
+    }
+    expect(events).toContainEqual(expect.objectContaining({ type: 'core_pickup', pos: core }));
+    expect(events).toContainEqual(expect.objectContaining({ type: 'round_clear', round: 2 }));
+    expect(snap.phase).toBe('hitstop');
+    expect(snap.rewindPath).toEqual(snap.ghostTracks[1]!.frames);
   });
 
   it('transitions ATTRACT -> PLAYING and computes clamped attract steering input', () => {
@@ -367,12 +425,25 @@ describe('headless 120Hz simulation and state machine', () => {
     expect(r2Clear.bannerText).toBeNull();
   });
 
-  it.each(Array.from({ length: 24 }, (_, h) => `2026-12-25-${String(h).padStart(2, '0')}`))(
+  it.each([
+    ...Array.from({ length: 24 }, (_, h) => `2026-12-25-${String(h).padStart(2, '0')}`),
+    '2026-12-09-00',
+    '2026-12-14-05',
+  ])(
     'recovers attract demo for %s to clear, rewind, and reach ghost_live within 30s',
     (seedKey) => {
       const sim = new MirrorBreachSimulation(seedKey);
       sim.startAttractMode(seedKey);
       let snap = sim.getSnapshot();
+      expect(snap.round).toBe(2);
+      const track = snap.ghostTracks[0]!;
+      for (const [x, y] of track.frames) {
+        for (const r of snap.arena.pillars) {
+          const dx = Math.max(r.x - x, 0, x - r.x - r.w);
+          const dy = Math.max(r.y - y, 0, y - r.y - r.h);
+          if (Math.hypot(dx, dy) < PLAYER_VISUAL_RADIUS) throw new Error(`ghost clips pillar at ${x},${y}`);
+        }
+      }
       let sawClear = false;
       let sawRewind = false;
       let sawGhostLive = false;
@@ -383,7 +454,7 @@ describe('headless 120Hz simulation and state machine', () => {
         snap = sim.stepFrame(1 / 60, computeAttractInput(snap));
         if (snap.phase === 'rewinding') sawRewind = true;
         for (const ev of snap.events) {
-          if (ev.type === 'round_clear') sawClear = true;
+          if (ev.type === 'round_clear' && ev.round === 2) sawClear = true;
           if (ev.type === 'ghost_live') sawGhostLive = true;
           if (ev.type === 'player_caught') caughtCount += 1;
           if (ev.type === 'core_pickup') coreCount += 1;
@@ -392,6 +463,7 @@ describe('headless 120Hz simulation and state machine', () => {
       }
 
       const diag = `seed=${seedKey} caught=${caughtCount} cores=${coreCount} coreCollected=${snap.coreCollected} pos=(${Math.round(snap.playerPos.x)},${Math.round(snap.playerPos.y)}) core=(${snap.arena.coreSpawn.x},${snap.arena.coreSpawn.y}) turretCenter=${snap.turret.sweepCenterDeg} t=${snap.totalTimeElapsedS.toFixed(2)} rem=${snap.roundTimeRemainingS.toFixed(2)} wps=${snap.demoWaypoints?.length ?? 0}`;
+      expect(coreCount, diag).toBeGreaterThan(0);
       expect(sawClear, diag).toBe(true);
       expect(sawRewind, diag).toBe(true);
       expect(sawGhostLive, diag).toBe(true);
