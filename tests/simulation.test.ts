@@ -54,6 +54,27 @@ describe('headless 120Hz simulation and state machine', () => {
     expect(snap.totalTimeElapsedS).toBeCloseTo(MAX_FRAME_DT, 4);
   });
 
+  it('expires a stationary round at the 1800th fixed tick without timer drift', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    let snap = sim.getSnapshot();
+    for (let frame = 0; frame < ROUND_DURATION_S / MAX_FRAME_DT; frame++) {
+      snap = sim.stepFrame(MAX_FRAME_DT, { moveX: 0, moveY: 0 });
+    }
+
+    expect(snap.phase, `elapsed=${snap.totalTimeElapsedS}, remaining=${snap.roundTimeRemainingS}`).toBe('caught');
+    expect(snap.roundTimeRemainingS).toBe(0);
+    expect(snap.totalTimeElapsedS).toBeCloseTo(ROUND_DURATION_S, 10);
+  });
+
+  it('ignores negative and non-finite frame dt values', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    for (const dt of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const snap = sim.stepFrame(dt, { moveX: 0, moveY: 0 });
+      expect(snap.totalTimeElapsedS).toBe(0);
+      expect(snap.roundTimeRemainingS).toBe(ROUND_DURATION_S);
+    }
+  });
+
   it('transitions ATTRACT -> PLAYING and computes clamped attract steering input', () => {
     const sim = new MirrorBreachSimulation('2026-12-18-01');
     sim.startAttractMode('2026-12-18-01');

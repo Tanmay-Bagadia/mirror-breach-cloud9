@@ -42,6 +42,16 @@ describe('hourly seed PRNG and deterministic arena', () => {
     }
   });
 
+  it('keeps seed-selected cover pillars stable across rounds for varied seeds', () => {
+    for (let hour = 0; hour < 24; hour++) {
+      const seedKey = `2026-12-25-${String(hour).padStart(2, '0')}`;
+      const firstRound = generateArena(seedKey, 1);
+      for (const round of ROUNDS.slice(1)) {
+        expect(generateArena(seedKey, round).pillars, `${seedKey}, round ${round}`).toEqual(firstRound.pillars);
+      }
+    }
+  });
+
   it('places core inside inner 60% box with BFS-reachable paths across 24 hourly seeds × 4 rounds', () => {
     const minX = WORLD_WIDTH * 0.2;
     const maxX = WORLD_WIDTH * 0.8;

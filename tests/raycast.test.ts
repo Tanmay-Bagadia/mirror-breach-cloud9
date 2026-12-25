@@ -22,6 +22,19 @@ describe('2D ray-cast visibility polygon', () => {
     );
   });
 
+  it('sorts visibility rays identically for equivalent headings across the ±π seam', () => {
+    const origin = { x: 640, y: 360 };
+    const pillars: Rect[] = [{ x: 280, y: 300, w: 60, h: 120 }];
+    const positiveSeam = computeVisibilityCone(origin, 179, VISUAL_CONE_DEG, CONE_RANGE_PX, pillars);
+    const negativeSeam = computeVisibilityCone(origin, -181, VISUAL_CONE_DEG, CONE_RANGE_PX, pillars);
+
+    expect(negativeSeam).toHaveLength(positiveSeam.length);
+    for (let i = 0; i < positiveSeam.length; i++) {
+      expect(negativeSeam[i]!.x).toBeCloseTo(positiveSeam[i]!.x, 6);
+      expect(negativeSeam[i]!.y).toBeCloseTo(positiveSeam[i]!.y, 6);
+    }
+  });
+
   it('extends unobstructed 60° cone rays to rangePx', () => {
     const origin = { x: 400, y: 360 };
     const poly = computeVisibilityCone(origin, 0, VISUAL_CONE_DEG, CONE_RANGE_PX, []);
@@ -57,6 +70,14 @@ describe('2D ray-cast visibility polygon', () => {
     expect(hasLineOfSight({ x: 200, y: 300 }, { x: 460, y: 300 }, [pillar])).toBe(false);
     // Clear sightline passing completely above pillar
     expect(hasLineOfSight({ x: 200, y: 260 }, { x: 460, y: 260 }, [pillar])).toBe(true);
+  });
+
+  it('blocks a ray that only touches a cover pillar corner', () => {
+    const origin = { x: 100, y: 300 };
+    const target = { x: 300, y: 100 };
+    const pillar: Rect = { x: 160, y: 240, w: 40, h: 40 };
+
+    expect(hasLineOfSight(origin, target, [pillar])).toBe(false);
   });
 
   it('clips ray-cast segment hits at the pillar corner ±0.0001 rad transition', () => {

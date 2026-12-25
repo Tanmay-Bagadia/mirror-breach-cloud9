@@ -370,7 +370,7 @@ export class MirrorBreachSimulation {
   private stepActivePlay(input: InputState): void {
     this.prevPlayerPos = this.playerPos;
     this.totalTimeElapsedS += FIXED_DT;
-    this.roundElapsedS += FIXED_DT;
+    this.roundElapsedS = (this.roundTickIndex + 1) * FIXED_DT;
     this.roundTimeRemainingS = Math.max(0, ROUND_DURATION_S - this.roundElapsedS);
 
     if (this.bannerText !== null && this.roundElapsedS >= BANNER_DURATION_S) {

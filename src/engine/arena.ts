@@ -104,6 +104,26 @@ function sampleInteriorPoint(
   return fallback;
 }
 
+function findFallbackPoint(
+  pillars: readonly Rect[],
+  minClearance: number,
+  avoidPoints: readonly { pos: Vec2; minDist: number }[],
+): Vec2 {
+  const cols = Math.ceil(WORLD_WIDTH / BFS_CELL_PX);
+  const rows = Math.ceil(WORLD_HEIGHT / BFS_CELL_PX);
+  for (let cy = 0; cy < rows; cy++) {
+    const y = cy * BFS_CELL_PX + BFS_CELL_PX / 2;
+    if (y < INNER_MIN_Y || y > INNER_MAX_Y) continue;
+    for (let cx = 0; cx < cols; cx++) {
+      const p = { x: cx * BFS_CELL_PX + BFS_CELL_PX / 2, y };
+      if (p.x < INNER_MIN_X || p.x > INNER_MAX_X || !isPointClear(p, pillars, minClearance)) continue;
+      if (avoidPoints.some((avoid) => dist(p, avoid.pos) < avoid.minDist)) continue;
+      return p;
+    }
+  }
+  throw new Error('No valid fallback spawn point for curated arena template');
+}
+
 export function isArenaReachable(layout: ArenaLayout, clearancePx = 18): boolean {
   const cols = Math.ceil(WORLD_WIDTH / BFS_CELL_PX);
   const rows = Math.ceil(WORLD_HEIGHT / BFS_CELL_PX);
@@ -183,11 +203,9 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
 
   const { spawn, exit } = CORNER_ROTATION[round];
   const roundRng = mulberry32(hashSeedKey(`${seedKey}#r${round}`));
+  const pillars = PILLAR_TEMPLATES[templateBaseIdx]!;
 
-  for (let attempt = 0; attempt < PILLAR_TEMPLATES.length; attempt++) {
-    const templateIdx = (templateBaseIdx + attempt) % PILLAR_TEMPLATES.length;
-    const pillars = PILLAR_TEMPLATES[templateIdx]!;
-
+  for (let attempt = 0; attempt < 80; attempt++) {
     const coreSpawn = sampleInteriorPoint(
       roundRng,
       pillars,
@@ -240,20 +258,33 @@ export function generateArena(seedKey: string, round: RoundNumber): ArenaLayout 
     }
   }
 
-  // Unreachable in practice because every curated template is open; fallback keeps invariants intact
-  const pillars = PILLAR_TEMPLATES[0]!;
-  return {
+  const coreSpawn = findFallbackPoint(pillars, 36, [
+    { pos: TURRET_CENTER, minDist: 95 },
+    { pos: spawn, minDist: 160 },
+    { pos: exit, minDist: 160 },
+  ]);
+  const shardA = findFallbackPoint(pillars, 32, [
+    { pos: TURRET_CENTER, minDist: 100 },
+    { pos: coreSpawn, minDist: 120 },
+  ]);
+  const shardB = findFallbackPoint(pillars, 32, [
+    { pos: TURRET_CENTER, minDist: 100 },
+    { pos: coreSpawn, minDist: 120 },
+    { pos: shardA, minDist: 150 },
+  ]);
+  const fallback: ArenaLayout = {
     seedKey,
     round,
     spawn,
     exit,
     pillars,
-    coreSpawn: { x: 640, y: 265 },
-    shardSpawns: [
-      { x: 460, y: 360 },
-      { x: 820, y: 360 },
-    ],
+    coreSpawn,
+    shardSpawns: [shardA, shardB],
     turretOrigin: TURRET_CENTER,
     turretSweepCenterDeg,
   };
+  if (!isArenaReachable(fallback)) {
+    throw new Error('Could not generate a reachable layout for curated arena template');
+  }
+  return fallback;
 }

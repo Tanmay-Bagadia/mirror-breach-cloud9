@@ -58,11 +58,13 @@ export function samplePingPongFrame(track: GhostTrack, elapsedS: number): GhostS
   }
 
   const safeElapsed = Math.max(0, elapsedS);
-  const rawCycles = safeElapsed / track.durationS;
-  const cycleIndex = Math.floor(rawCycles);
-  const frac = rawCycles - cycleIndex;
-  const reversing = cycleIndex % 2 === 1;
-  const localT = reversing ? 1 - frac : frac;
+  const cycleDurationS = track.durationS * 2;
+  const phaseS = Number.isFinite(cycleDurationS) ? safeElapsed % cycleDurationS : safeElapsed;
+  const reversing = phaseS >= track.durationS;
+  const localT = Math.max(
+    0,
+    Math.min(1, reversing ? 2 - phaseS / track.durationS : phaseS / track.durationS),
+  );
 
   const maxIdx = count - 1;
   const scaled = localT * maxIdx;

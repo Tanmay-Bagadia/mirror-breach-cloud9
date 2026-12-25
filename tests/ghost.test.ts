@@ -122,4 +122,21 @@ describe('30Hz quantized ghost recorder and ping-pong playback', () => {
     expect(negative.pos).toEqual({ x: 10, y: 20 });
     expect(negative.reversing).toBe(false);
   });
+
+  it('keeps two-frame samples finite and in bounds for extreme finite elapsed/duration ratios', () => {
+    const track: GhostTrack = {
+      roundOrigin: 1,
+      durationS: 1e-308,
+      frames: [[10, 20, -170], [50, 80, 170]],
+    };
+
+    const sample = samplePingPongFrame(track, Number.MAX_VALUE);
+    expect(Number.isFinite(sample.pos.x)).toBe(true);
+    expect(Number.isFinite(sample.pos.y)).toBe(true);
+    expect(Number.isFinite(sample.angleDeg)).toBe(true);
+    expect(sample.pos.x).toBeGreaterThanOrEqual(10);
+    expect(sample.pos.x).toBeLessThanOrEqual(50);
+    expect(sample.pos.y).toBeGreaterThanOrEqual(20);
+    expect(sample.pos.y).toBeLessThanOrEqual(80);
+  });
 });

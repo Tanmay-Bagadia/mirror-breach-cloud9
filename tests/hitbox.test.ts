@@ -58,9 +58,32 @@ describe('forgiving hitboxes, graze fringe, and kinematics', () => {
     expect(classifyConeHit(origin, 0, CONE_RANGE_PX, pointAt(origin, 25, 220), [pillar])).toBe('none');
   });
 
+  it('cannot kill a player whose sightline touches only a pillar corner', () => {
+    const beamOrigin = { x: 100, y: 300 };
+    const player = { x: 300, y: 100 };
+    const pillar: Rect = { x: 160, y: 240, w: 40, h: 40 };
+
+    expect(classifyConeHit(beamOrigin, -45, CONE_RANGE_PX, player, [pillar])).toBe('none');
+  });
+
   it('handles ±180° wraparound angle differences cleanly', () => {
     expect(classifyConeHit(origin, 178, CONE_RANGE_PX, pointAt(origin, -179, 180), [])).toBe('lethal');
     expect(classifyConeHit(origin, 178, CONE_RANGE_PX, pointAt(origin, -158, 180), [])).toBe('graze');
+  });
+
+  it('classifies identical headings across the ±180° seam with the same cone boundaries', () => {
+    const cases = [
+      [-179, 'lethal'],
+      [-158, 'graze'],
+      [-151, 'graze'],
+    ] as const;
+    for (const [angle, expected] of cases) {
+      const player = pointAt(origin, angle, 180);
+      const positiveSeam = classifyConeHit(origin, 179, CONE_RANGE_PX, player, []);
+      const negativeSeam = classifyConeHit(origin, -181, CONE_RANGE_PX, player, []);
+      expect(positiveSeam).toBe(expected);
+      expect(negativeSeam).toBe(expected);
+    }
   });
 
   it('normalizes diagonal movement, clamps world bounds, and slides around pillars', () => {

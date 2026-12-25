@@ -11,4 +11,9 @@
 ## M2 — 2026-12-25T09:04:33.894Z
 - **Branch / Commit:** `main` @ `703b048`
 - **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
-- **Tests:** Test Files  8 passed (8) | Tests  37 passed (37) | Duration  1.17s (transform 239ms, setup 0ms, collect 829ms, tests 1.10s, environment 1ms, prepare 217ms)
+- **Tests:** Test Files  8 passed (8) | Tests  37 passed (37)
+
+### M2 Red-Team Review — 2026-12-25 (8 test files / 45 tests)
+- Audit caught round-specific BFS retries changing the seed-selected pillar template; generation now retries placements against one template and keeps its fallback reachable.
+- Audit caught finite elapsed/duration ratios overflowing ghost phase arithmetic; playback now wraps elapsed time before interpolation to keep indexes and positions bounded.
+- Audit caught round time remaining positive by `2.1e-13s` at tick 1,800; simulation time now derives from the fixed-tick index.
