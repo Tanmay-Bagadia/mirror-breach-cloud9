@@ -1,0 +1,629 @@
+import { generateArena } from './arena';
+import { GhostRecorder, samplePingPongFrame } from './ghost';
+import { classifyConeHit, computeRoundScore, movePlayerWithPillars } from './physics';
+import { computeVisibilityCone } from './raycast';
+import { getHourlySeedKey } from './rng';
+import {
+  CONE_RANGE_PX,
+  DETONATION_DURATION_S,
+  FIXED_DT,
+  GHOST_WARMUP_S,
+  GRAZE_COOLDOWN_S,
+  HITSTOP_S,
+  MAX_FRAME_DT,
+  PLAYER_VISUAL_RADIUS,
+  REWIND_DURATION_S,
+  ROUND_DURATION_S,
+  SHARD_BONUS_POINTS,
+  TOTAL_ROUNDS,
+  VISUAL_CONE_DEG,
+  type ActiveGhost,
+  type ArenaLayout,
+  type EngineSnapshot,
+  type GamePhase,
+  type GhostTrack,
+  type GhostTuple,
+  type InputState,
+  type RoundHistoryEntry,
+  type RoundNumber,
+  type SimulationEvent,
+  type TurretState,
+  type Vec2,
+} from './types';
+
+const CORE_RADIUS_PX = 18;
+const SHARD_RADIUS_PX = 14;
+const EXIT_RADIUS_PX = 36;
+const TURRET_SWEEP_AMP_DEG = 50;
+const TURRET_SWEEP_HZ = 0.25;
+const BANNER_DURATION_S = 2.5;
+const DETONATION_LEFTOVER_PTS_PER_S = 50;
+const DETONATION_TICK_INTERVAL_S = 0.25;
+const EPS = 1e-9;
+
+interface MutableCollectible {
+  id: string;
+  kind: 'core' | 'shard';
+  pos: Vec2;
+  radius: number;
+  collected: boolean;
+}
+
+interface MutableGhost {
+  id: string;
+  roundOrigin: RoundNumber;
+  pos: Vec2;
+  angleDeg: number;
+  warmupRemainingS: number;
+  isWarmingUp: boolean;
+  grazeCooldownS: number;
+  conePolygon: readonly Vec2[];
+}
+
+interface MutableTurret {
+  id: string;
+  pos: Vec2;
+  angleDeg: number;
+  sweepCenterDeg: number;
+  sweepAmpDeg: number;
+  sweepHz: number;
+  grazeCooldownS: number;
+  conePolygon: readonly Vec2[];
+}
+
+function makeCollectibles(arena: ArenaLayout, round: RoundNumber): MutableCollectible[] {
+  return [
+    { id: `r${round}-core`, kind: 'core', pos: arena.coreSpawn, radius: CORE_RADIUS_PX, collected: false },
+    { id: `r${round}-shard-0`, kind: 'shard', pos: arena.shardSpawns[0], radius: SHARD_RADIUS_PX, collected: false },
+    { id: `r${round}-shard-1`, kind: 'shard', pos: arena.shardSpawns[1], radius: SHARD_RADIUS_PX, collected: false },
+  ];
+}
+
+function makeTurret(arena: ArenaLayout): MutableTurret {
+  const angleDeg = arena.turretSweepCenterDeg;
+  return {
+    id: 'central-turret',
+    pos: arena.turretOrigin,
+    angleDeg,
+    sweepCenterDeg: arena.turretSweepCenterDeg,
+    sweepAmpDeg: TURRET_SWEEP_AMP_DEG,
+    sweepHz: TURRET_SWEEP_HZ,
+    grazeCooldownS: 0,
+    conePolygon: computeVisibilityCone(
+      arena.turretOrigin,
+      angleDeg,
+      VISUAL_CONE_DEG,
+      CONE_RANGE_PX,
+      arena.pillars,
+    ),
+  };
+}
+
+export class MirrorBreachSimulation {
+  private seedKey: string;
+  private phase: GamePhase = 'playing';
+  private isAttract = false;
+  private round: RoundNumber = 1;
+  private roundElapsedS = 0;
+  private roundTimeRemainingS = ROUND_DURATION_S;
+  private totalTimeElapsedS = 0;
+  private accumulator = 0;
+  private roundTickIndex = 0;
+
+  private bankedScore = 0;
+  private comboMult = 1;
+  private roundGrazes = 0;
+  private roundShards = 0;
+  private totalUncollectedShards = 0;
+
+  private arena!: ArenaLayout;
+  private playerPos: Vec2 = { x: 0, y: 0 };
+  private prevPlayerPos: Vec2 = { x: 0, y: 0 };
+  private playerAngleDeg = 0;
+  private coreCollected = false;
+  private collectibles: MutableCollectible[] = [];
+  private turret!: MutableTurret;
+  private ghostTracks: GhostTrack[] = [];
+  private activeGhosts: MutableGhost[] = [];
+  private ghostLiveEmitted = false;
+  private recorder = new GhostRecorder();
+
+  private hitstopTimerS = 0;
+  private rewindTimerS = 0;
+  private rewindProgress = 0;
+  private rewindPath: readonly GhostTuple[] = [];
+
+  private detonationTimerS = 0;
+  private detonationProgress = 0;
+  private detonationBonusTarget = 0;
+  private detonationBonusPaid = 0;
+  private nextDetonationTickS = 0;
+
+  private bannerText: string | null = null;
+  private history: RoundHistoryEntry[] = [];
+  private events: SimulationEvent[] = [];
+
+  constructor(seedKey?: string) {
+    this.seedKey = seedKey ?? getHourlySeedKey();
+    this.startRun(this.seedKey);
+  }
+
+  startRun(seedKey?: string): void {
+    if (seedKey !== undefined) {
+      this.seedKey = seedKey;
+    }
+    this.isAttract = false;
+    this.resetRunState();
+    this.phase = 'playing';
+  }
+
+  startAttractMode(seedKey?: string): void {
+    if (seedKey !== undefined) {
+      this.seedKey = seedKey;
+    }
+    this.isAttract = true;
+    this.resetRunState();
+    this.phase = 'attract';
+  }
+
+  stepFrame(realDtS: number, input: InputState): EngineSnapshot {
+    this.events = [];
+    const clampedDt = Number.isFinite(realDtS) ? Math.min(MAX_FRAME_DT, Math.max(0, realDtS)) : 0;
+    this.accumulator += clampedDt;
+
+    while (this.accumulator + EPS >= FIXED_DT) {
+      this.accumulator = Math.max(0, this.accumulator - FIXED_DT);
+      this.stepFixedTick(input);
+    }
+
+    return this.getSnapshot();
+  }
+
+  getSnapshot(): EngineSnapshot {
+    return {
+      phase: this.phase,
+      seedKey: this.seedKey,
+      round: this.round,
+      roundTimeRemainingS: this.roundTimeRemainingS,
+      totalTimeElapsedS: this.totalTimeElapsedS,
+      bankedScore: this.bankedScore,
+      comboMult: this.comboMult,
+      playerPos: this.playerPos,
+      prevPlayerPos: this.prevPlayerPos,
+      playerAngleDeg: this.playerAngleDeg,
+      coreCollected: this.coreCollected,
+      arena: this.arena,
+      collectibles: this.collectibles.map((c) => ({ ...c })),
+      ghosts: this.activeGhosts.map((g): ActiveGhost => ({ ...g })),
+      ghostTracks: this.ghostTracks.slice(),
+      turret: { ...this.turret } satisfies TurretState,
+      rewindProgress: this.rewindProgress,
+      rewindPath: this.rewindPath,
+      detonationProgress: this.detonationProgress,
+      bannerText: this.bannerText,
+      history: this.history.slice(),
+      events: this.events.slice(),
+    };
+  }
+
+  private resetRunState(): void {
+    this.round = 1;
+    this.totalTimeElapsedS = 0;
+    this.accumulator = 0;
+    this.bankedScore = 0;
+    this.comboMult = 1;
+    this.totalUncollectedShards = 0;
+    this.ghostTracks = [];
+    this.history = [];
+    this.events = [];
+    this.hitstopTimerS = 0;
+    this.rewindTimerS = 0;
+    this.rewindProgress = 0;
+    this.rewindPath = [];
+    this.detonationTimerS = 0;
+    this.detonationProgress = 0;
+    this.detonationBonusTarget = 0;
+    this.detonationBonusPaid = 0;
+    this.nextDetonationTickS = 0;
+    this.bannerText = null;
+    this.setupRound(1);
+  }
+
+  private setupRound(round: RoundNumber): void {
+    this.round = round;
+    this.roundElapsedS = 0;
+    this.roundTimeRemainingS = ROUND_DURATION_S;
+    this.roundTickIndex = 0;
+    this.roundGrazes = 0;
+    this.roundShards = 0;
+    this.coreCollected = false;
+    this.ghostLiveEmitted = false;
+    this.recorder.reset();
+
+    this.arena = generateArena(this.seedKey, round);
+    this.playerPos = this.arena.spawn;
+    this.prevPlayerPos = this.arena.spawn;
+    this.playerAngleDeg =
+      (Math.atan2(
+        this.arena.coreSpawn.y - this.arena.spawn.y,
+        this.arena.coreSpawn.x - this.arena.spawn.x,
+      ) *
+        180) /
+      Math.PI;
+
+    this.collectibles = makeCollectibles(this.arena, round);
+    this.turret = makeTurret(this.arena);
+    this.activeGhosts = this.ghostTracks.map((track) => {
+      const sample = samplePingPongFrame(track, 0);
+      return {
+        id: `ghost-${track.roundOrigin}`,
+        roundOrigin: track.roundOrigin,
+        pos: sample.pos,
+        angleDeg: sample.angleDeg,
+        warmupRemainingS: GHOST_WARMUP_S,
+        isWarmingUp: true,
+        grazeCooldownS: 0,
+        conePolygon: computeVisibilityCone(
+          sample.pos,
+          sample.angleDeg,
+          VISUAL_CONE_DEG,
+          CONE_RANGE_PX,
+          this.arena.pillars,
+        ),
+      };
+    });
+  }
+
+  private stepFixedTick(input: InputState): void {
+    if (this.phase === 'ready' || this.phase === 'caught' || this.phase === 'summary') {
+      return;
+    }
+
+    if (this.phase === 'hitstop') {
+      this.hitstopTimerS += FIXED_DT;
+      if (this.hitstopTimerS + EPS >= HITSTOP_S) {
+        this.phase = 'rewinding';
+        this.rewindTimerS = 0;
+        this.rewindProgress = 0;
+        this.events.push({ type: 'rewind_start', round: this.round });
+      }
+      return;
+    }
+
+    if (this.phase === 'rewinding') {
+      this.rewindTimerS += FIXED_DT;
+      this.rewindProgress = Math.min(1, this.rewindTimerS / REWIND_DURATION_S);
+      if (this.rewindTimerS + EPS >= REWIND_DURATION_S) {
+        this.finishRewind();
+      }
+      return;
+    }
+
+    if (this.phase === 'detonating') {
+      this.stepDetonation();
+      return;
+    }
+
+    this.stepActivePlay(input);
+  }
+
+  private finishRewind(): void {
+    this.rewindProgress = 1;
+    if (this.round < TOTAL_ROUNDS) {
+      const nextRound = (this.round + 1) as RoundNumber;
+      this.setupRound(nextRound);
+      this.bannerText = `ROUND ${nextRound} — YOUR RUN ${nextRound - 1} NOW HUNTS YOU`;
+      this.phase = this.isAttract ? 'attract' : 'playing';
+      return;
+    }
+
+    if (this.isAttract) {
+      this.resetRunState();
+      this.phase = 'attract';
+      return;
+    }
+
+    this.bankedScore *= 2;
+    this.events.push({ type: 'full_breach', totalScore: this.bankedScore });
+
+    const totalLeftoverS = this.history.reduce((sum, entry) => sum + entry.secondsRemaining, 0);
+    this.detonationBonusTarget = Math.round(
+      totalLeftoverS * DETONATION_LEFTOVER_PTS_PER_S +
+        this.totalUncollectedShards * SHARD_BONUS_POINTS,
+    );
+    this.detonationBonusPaid = 0;
+    this.detonationTimerS = 0;
+    this.detonationProgress = 0;
+    this.nextDetonationTickS = DETONATION_TICK_INTERVAL_S;
+    this.bannerText = 'FULL BREACH — ×2 BONUS';
+    this.phase = 'detonating';
+  }
+
+  private stepDetonation(): void {
+    this.detonationTimerS += FIXED_DT;
+    this.detonationProgress = Math.min(1, this.detonationTimerS / DETONATION_DURATION_S);
+
+    const isDone = this.detonationTimerS + EPS >= DETONATION_DURATION_S;
+    if (isDone || this.detonationTimerS + EPS >= this.nextDetonationTickS) {
+      const desiredTotal = isDone
+        ? this.detonationBonusTarget
+        : Math.round(this.detonationBonusTarget * this.detonationProgress);
+      const delta = desiredTotal - this.detonationBonusPaid;
+      if (delta > 0) {
+        this.detonationBonusPaid += delta;
+        this.bankedScore += delta;
+        this.events.push({
+          type: 'detonation_tick',
+          pointsAwarded: delta,
+          pos: this.arena.turretOrigin,
+        });
+      }
+      this.nextDetonationTickS += DETONATION_TICK_INTERVAL_S;
+    }
+
+    if (isDone) {
+      this.detonationProgress = 1;
+      this.phase = 'summary';
+    }
+  }
+
+  private stepActivePlay(input: InputState): void {
+    this.prevPlayerPos = this.playerPos;
+    this.totalTimeElapsedS += FIXED_DT;
+    this.roundElapsedS += FIXED_DT;
+    this.roundTimeRemainingS = Math.max(0, ROUND_DURATION_S - this.roundElapsedS);
+
+    if (this.bannerText !== null && this.roundElapsedS >= BANNER_DURATION_S) {
+      this.bannerText = null;
+    }
+
+    const moved = movePlayerWithPillars(
+      this.playerPos,
+      input,
+      FIXED_DT,
+      this.arena.pillars,
+      this.playerAngleDeg,
+    );
+    this.playerPos = moved.pos;
+    this.playerAngleDeg = moved.angleDeg;
+
+    this.recorder.recordTick(this.roundTickIndex, this.playerPos, this.playerAngleDeg);
+    this.roundTickIndex++;
+
+    this.updateTurret();
+    this.updateGhosts();
+    this.collectItems();
+
+    if (this.coreCollected && this.distanceTo(this.arena.exit) <= EXIT_RADIUS_PX) {
+      this.completeRound();
+      return;
+    }
+
+    if (this.checkConeHazards()) {
+      return;
+    }
+
+    if (this.roundTimeRemainingS <= 0) {
+      this.failRound(`TIME EXPIRED — ROUND ${this.round}`);
+    }
+  }
+
+  private updateTurret(): void {
+    const phase = 2 * Math.PI * this.turret.sweepHz * this.roundElapsedS;
+    this.turret.angleDeg = this.turret.sweepCenterDeg + this.turret.sweepAmpDeg * Math.sin(phase);
+    this.turret.grazeCooldownS = Math.max(0, this.turret.grazeCooldownS - FIXED_DT);
+    this.turret.conePolygon = computeVisibilityCone(
+      this.turret.pos,
+      this.turret.angleDeg,
+      VISUAL_CONE_DEG,
+      CONE_RANGE_PX,
+      this.arena.pillars,
+    );
+  }
+
+  private updateGhosts(): void {
+    let anyWarmingBefore = false;
+    let anyWarmingAfter = false;
+
+    for (let i = 0; i < this.activeGhosts.length; i++) {
+      const ghost = this.activeGhosts[i]!;
+      const track = this.ghostTracks[i]!;
+      if (ghost.isWarmingUp) anyWarmingBefore = true;
+
+      const sample = samplePingPongFrame(track, this.roundElapsedS);
+      ghost.pos = sample.pos;
+      ghost.angleDeg = sample.angleDeg;
+      ghost.warmupRemainingS = Math.max(0, GHOST_WARMUP_S - this.roundElapsedS);
+      ghost.isWarmingUp = this.roundElapsedS + EPS < GHOST_WARMUP_S;
+      ghost.grazeCooldownS = Math.max(0, ghost.grazeCooldownS - FIXED_DT);
+      ghost.conePolygon = computeVisibilityCone(
+        ghost.pos,
+        ghost.angleDeg,
+        VISUAL_CONE_DEG,
+        CONE_RANGE_PX,
+        this.arena.pillars,
+      );
+
+      if (ghost.isWarmingUp) anyWarmingAfter = true;
+    }
+
+    if (anyWarmingBefore && !anyWarmingAfter && !this.ghostLiveEmitted) {
+      this.ghostLiveEmitted = true;
+      this.events.push({ type: 'ghost_live', round: this.round });
+    }
+  }
+
+  private collectItems(): void {
+    for (const item of this.collectibles) {
+      if (item.collected) continue;
+      if (this.distanceTo(item.pos) > PLAYER_VISUAL_RADIUS + item.radius) continue;
+
+      item.collected = true;
+      if (item.kind === 'core') {
+        this.coreCollected = true;
+        this.events.push({ type: 'core_pickup', pos: item.pos, combo: this.comboMult });
+      } else {
+        this.comboMult += 1;
+        this.roundShards += 1;
+        this.events.push({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult });
+      }
+    }
+  }
+
+  private completeRound(): void {
+    const track = this.recorder.finalize(this.round, this.roundElapsedS);
+    this.ghostTracks.push(track);
+    this.rewindPath = track.frames;
+
+    const uncollectedInRound = this.collectibles.filter((c) => c.kind === 'shard' && !c.collected).length;
+    this.totalUncollectedShards += uncollectedInRound;
+
+    const bankedPoints = computeRoundScore(this.comboMult, this.roundTimeRemainingS);
+    this.bankedScore += bankedPoints;
+    this.history.push({
+      round: this.round,
+      cleared: true,
+      secondsRemaining: this.roundTimeRemainingS,
+      grazes: this.roundGrazes,
+      shardsCollected: this.roundShards,
+      bankedScore: bankedPoints,
+    });
+
+    this.events.push({
+      type: 'round_clear',
+      round: this.round,
+      bankedPoints,
+      secondsLeft: this.roundTimeRemainingS,
+    });
+
+    this.hitstopTimerS = 0;
+    this.rewindTimerS = 0;
+    this.rewindProgress = 0;
+    this.phase = 'hitstop';
+  }
+
+  private checkConeHazards(): boolean {
+    const turretHit = classifyConeHit(
+      this.turret.pos,
+      this.turret.angleDeg,
+      CONE_RANGE_PX,
+      this.playerPos,
+      this.arena.pillars,
+    );
+    if (turretHit === 'lethal') {
+      this.failRound(`CAUGHT IN ROUND ${this.round}`);
+      return true;
+    }
+
+    const grazeSources: { id: string; ref: { grazeCooldownS: number } }[] = [];
+    if (turretHit === 'graze') {
+      grazeSources.push({ id: this.turret.id, ref: this.turret });
+    }
+
+    for (const ghost of this.activeGhosts) {
+      if (ghost.isWarmingUp) continue;
+      const hit = classifyConeHit(
+        ghost.pos,
+        ghost.angleDeg,
+        CONE_RANGE_PX,
+        this.playerPos,
+        this.arena.pillars,
+      );
+      if (hit === 'lethal') {
+        this.failRound(`CAUGHT IN ROUND ${this.round}`);
+        return true;
+      }
+      if (hit === 'graze') {
+        grazeSources.push({ id: ghost.id, ref: ghost });
+      }
+    }
+
+    for (const src of grazeSources) {
+      if (src.ref.grazeCooldownS <= 0) {
+        src.ref.grazeCooldownS = GRAZE_COOLDOWN_S;
+        this.comboMult += 1;
+        this.roundGrazes += 1;
+        this.events.push({
+          type: 'graze',
+          sourceId: src.id,
+          pos: this.playerPos,
+          combo: this.comboMult,
+        });
+      }
+    }
+
+    return false;
+  }
+
+  private failRound(banner: string): void {
+    this.events.push({ type: 'player_caught', round: this.round, pos: this.playerPos });
+    this.history.push({
+      round: this.round,
+      cleared: false,
+      secondsRemaining: this.roundTimeRemainingS,
+      grazes: this.roundGrazes,
+      shardsCollected: this.roundShards,
+      bankedScore: 0,
+    });
+
+    if (this.isAttract) {
+      this.resetRunState();
+      this.phase = 'attract';
+      return;
+    }
+
+    this.bannerText = banner;
+    this.phase = 'caught';
+  }
+
+  private distanceTo(target: Vec2): number {
+    return Math.hypot(this.playerPos.x - target.x, this.playerPos.y - target.y);
+  }
+}
+
+export function computeAttractInput(snapshot: EngineSnapshot): InputState {
+  const goal = snapshot.coreCollected ? snapshot.arena.exit : snapshot.arena.coreSpawn;
+  let steerX = goal.x - snapshot.playerPos.x;
+  let steerY = goal.y - snapshot.playerPos.y;
+  const goalDist = Math.hypot(steerX, steerY);
+  if (goalDist > 1e-3) {
+    steerX /= goalDist;
+    steerY /= goalDist;
+  } else {
+    return { moveX: 0, moveY: 0 };
+  }
+
+  // Repel from nearby pillars
+  for (const r of snapshot.arena.pillars) {
+    const nx = Math.max(r.x, Math.min(r.x + r.w, snapshot.playerPos.x));
+    const ny = Math.max(r.y, Math.min(r.y + r.h, snapshot.playerPos.y));
+    const dx = snapshot.playerPos.x - nx;
+    const dy = snapshot.playerPos.y - ny;
+    const d = Math.hypot(dx, dy);
+    if (d > 1e-3 && d < 64) {
+      const weight = ((64 - d) / 64) * 1.6;
+      steerX += (dx / d) * weight;
+      steerY += (dy / d) * weight;
+    }
+  }
+
+  // Repel from active turret and live ghost origins
+  const threats: Vec2[] = [snapshot.turret.pos];
+  for (const g of snapshot.ghosts) {
+    if (!g.isWarmingUp) threats.push(g.pos);
+  }
+  for (const t of threats) {
+    const dx = snapshot.playerPos.x - t.x;
+    const dy = snapshot.playerPos.y - t.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 1e-3 && d < 210) {
+      const weight = ((210 - d) / 210) * 1.25;
+      steerX += (dx / d) * weight;
+      steerY += (dy / d) * weight;
+    }
+  }
+
+  const len = Math.hypot(steerX, steerY);
+  if (len <= 1e-3) return { moveX: 0, moveY: 0 };
+  return { moveX: steerX / len, moveY: steerY / len };
+}
