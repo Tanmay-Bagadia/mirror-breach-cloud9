@@ -211,10 +211,16 @@ function defaultCreateAudioContext(): AudioContextLike | null {
   }
 }
 
+interface TrackedSource {
+  stop(when: number): void;
+  cleanup(): void;
+}
+
 export class SoundEngine {
   private readonly createContext: () => AudioContextLike | null;
   private readonly voiceLimiter: VoiceLimiter;
   private readonly random: () => number;
+  private readonly activeSources = new Set<TrackedSource>();
 
   private ctx: AudioContextLike | null = null;
   private masterGain: GainNodeLike | null = null;
@@ -311,6 +317,11 @@ export class SoundEngine {
   resetRunState(): void {
     this.detonationTickIndex = 0;
     this.voiceLimiter.reset();
+    const now = this.ctx?.currentTime ?? 0;
+    for (const source of Array.from(this.activeSources)) {
+      source.stop(now);
+      source.cleanup();
+    }
   }
 
   consumeEvents(events: readonly SimulationEvent[]): void {
@@ -391,11 +402,29 @@ export class SoundEngine {
 
     osc.connect(gain);
     gain.connect(destination);
-    osc.onended = () => {
+
+    let cleaned = false;
+    let tracked: TrackedSource;
+    const cleanup = (): void => {
+      if (cleaned) return;
+      cleaned = true;
+      this.activeSources.delete(tracked);
       osc.disconnect?.();
       gain.disconnect?.();
       onEnded?.();
     };
+    tracked = {
+      stop: (when: number) => {
+        try {
+          osc.stop(when);
+        } catch {
+          // Ignore already-stopped or unstarted nodes.
+        }
+      },
+      cleanup,
+    };
+    this.activeSources.add(tracked);
+    osc.onended = cleanup;
     osc.start(startTime);
     osc.stop(endTime + 0.01);
   }
@@ -433,12 +462,30 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.inputNode);
-    src.onended = () => {
+
+    let cleaned = false;
+    let tracked: TrackedSource;
+    const cleanup = (): void => {
+      if (cleaned) return;
+      cleaned = true;
+      this.activeSources.delete(tracked);
       src.disconnect?.();
       filter.disconnect?.();
       gain.disconnect?.();
       onEnded?.();
     };
+    tracked = {
+      stop: (when: number) => {
+        try {
+          src.stop(when);
+        } catch {
+          // Ignore already-stopped or unstarted nodes.
+        }
+      },
+      cleanup,
+    };
+    this.activeSources.add(tracked);
+    src.onended = cleanup;
     src.start(startTime);
     src.stop(endTime + 0.01);
   }

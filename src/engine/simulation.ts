@@ -18,6 +18,8 @@ import {
   SHARD_BONUS_POINTS,
   TOTAL_ROUNDS,
   VISUAL_CONE_DEG,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
   type ActiveGhost,
   type ArenaLayout,
   type EngineSnapshot,
@@ -25,6 +27,7 @@ import {
   type GhostTrack,
   type GhostTuple,
   type InputState,
+  type Rect,
   type RoundHistoryEntry,
   type RoundNumber,
   type SimulationEvent,
@@ -40,7 +43,164 @@ const TURRET_SWEEP_HZ = 0.25;
 const BANNER_DURATION_S = 2.5;
 const DETONATION_LEFTOVER_PTS_PER_S = 50;
 const DETONATION_TICK_INTERVAL_S = 0.25;
+const DEMO_GRID_CELL = 40;
+const DEMO_WP_REACH_PX = 28;
+const DEMO_DIRS: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
+];
 const EPS = 1e-9;
+
+function isDemoCellBlocked(x: number, y: number, pillars: readonly Rect[], pad: number): boolean {
+  if (x < 24 || x > WORLD_WIDTH - 24 || y < 24 || y > WORLD_HEIGHT - 24) return true;
+  for (const r of pillars) {
+    if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeDemoCellHazard(
+  arena: ArenaLayout,
+  turret: TurretState,
+  ghostTracks: readonly GhostTrack[],
+  x: number,
+  y: number,
+  sampleTimeS: number,
+): number {
+  const phase = 2 * Math.PI * turret.sweepHz * sampleTimeS;
+  const turretDeg = turret.sweepCenterDeg + turret.sweepAmpDeg * Math.sin(phase);
+  let cost = 0;
+
+  if (Math.hypot(x - turret.pos.x, y - turret.pos.y) < 68) return 1e6;
+  const tHit = classifyConeHit(turret.pos, turretDeg, CONE_RANGE_PX + 24, { x, y }, arena.pillars);
+  if (tHit === 'lethal') cost += 500;
+  else if (tHit === 'graze') cost += 160;
+
+  if (sampleTimeS >= GHOST_WARMUP_S) {
+    for (const track of ghostTracks) {
+      const sample = samplePingPongFrame(track, sampleTimeS);
+      const gd = Math.hypot(x - sample.pos.x, y - sample.pos.y);
+      if (gd < 58) return 1e6;
+      const gHit = classifyConeHit(sample.pos, sample.angleDeg, CONE_RANGE_PX + 24, { x, y }, arena.pillars);
+      if (gHit === 'lethal') cost += 500;
+      else if (gHit === 'graze') cost += 160;
+      else if (gd < 135) cost += 20;
+    }
+  }
+  return cost;
+}
+
+/** Lightweight once-per-leg demo waypoint planner invoked only after an attract failure. */
+function planDemoWaypoints(
+  arena: ArenaLayout,
+  startPos: Vec2,
+  goalPos: Vec2,
+  turret: TurretState,
+  ghostTracks: readonly GhostTrack[],
+  roundElapsedS: number,
+): Vec2[] {
+  const cols = Math.ceil(WORLD_WIDTH / DEMO_GRID_CELL);
+  const rows = Math.ceil(WORLD_HEIGHT / DEMO_GRID_CELL);
+  const toCell = (p: Vec2): number => {
+    const cx = Math.max(0, Math.min(cols - 1, Math.floor(p.x / DEMO_GRID_CELL)));
+    const cy = Math.max(0, Math.min(rows - 1, Math.floor(p.y / DEMO_GRID_CELL)));
+    return cy * cols + cx;
+  };
+
+  const startIdx = toCell(startPos);
+  const targetIdx = toCell(goalPos);
+  const size = cols * rows;
+  const dist = new Float64Array(size).fill(Infinity);
+  const travel = new Float64Array(size).fill(Infinity);
+  const closed = new Uint8Array(size);
+  const parent = new Int32Array(size).fill(-1);
+  dist[startIdx] = 0;
+  travel[startIdx] = 0;
+
+  for (let iter = 0; iter < size; iter++) {
+    let cur = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < size; i++) {
+      if (closed[i] === 0 && dist[i]! < bestD) {
+        bestD = dist[i]!;
+        cur = i;
+      }
+    }
+    if (cur === -1 || cur === targetIdx) break;
+    closed[cur] = 1;
+
+    const cx = cur % cols;
+    const cy = Math.floor(cur / cols);
+    const curTravel = travel[cur]!;
+
+    for (const [dx, dy] of DEMO_DIRS) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      const nIdx = ny * cols + nx;
+      if (closed[nIdx] === 1) continue;
+      const px = nx * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+      const py = ny * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+      if (nIdx !== targetIdx && isDemoCellBlocked(px, py, arena.pillars, 20)) continue;
+      if (dx !== 0 && dy !== 0) {
+        const adjAX = (cx + dx) * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+        const adjAY = cy * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+        const adjBX = cx * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+        const adjBY = (cy + dy) * DEMO_GRID_CELL + DEMO_GRID_CELL / 2;
+        if (
+          isDemoCellBlocked(adjAX, adjAY, arena.pillars, 18) ||
+          isDemoCellBlocked(adjBX, adjBY, arena.pillars, 18)
+        ) {
+          continue;
+        }
+      }
+
+      const edgeLen = Math.hypot(dx, dy);
+      const nextTravel = curTravel + (edgeLen * DEMO_GRID_CELL) / 320;
+      const sampleTimeS = roundElapsedS + nextTravel;
+      let stepCost = edgeLen + computeDemoCellHazard(arena, turret, ghostTracks, px, py, sampleTimeS);
+      if (nextTravel < 0.35) {
+        stepCost += computeDemoCellHazard(arena, turret, ghostTracks, px, py, roundElapsedS) * 0.5;
+      }
+      const nextD = bestD + stepCost;
+      if (nextD < dist[nIdx]!) {
+        dist[nIdx] = nextD;
+        travel[nIdx] = nextTravel;
+        parent[nIdx] = cur;
+      }
+    }
+  }
+
+  if (!Number.isFinite(dist[targetIdx])) {
+    return [goalPos];
+  }
+
+  const waypoints: Vec2[] = [];
+  let cur = targetIdx;
+  while (cur !== -1 && cur !== startIdx) {
+    if (cur === targetIdx) {
+      waypoints.push(goalPos);
+    } else {
+      const cx = cur % cols;
+      const cy = Math.floor(cur / cols);
+      waypoints.push({
+        x: cx * DEMO_GRID_CELL + DEMO_GRID_CELL / 2,
+        y: cy * DEMO_GRID_CELL + DEMO_GRID_CELL / 2,
+      });
+    }
+    cur = parent[cur]!;
+  }
+  waypoints.reverse();
+  return waypoints.length > 0 ? waypoints : [goalPos];
+}
 
 function defaultNowMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -150,6 +310,8 @@ export class MirrorBreachSimulation {
   private nextDetonationTickS = 0;
 
   private bannerText: string | null = null;
+  private attractFailures = 0;
+  private demoWaypoints: Vec2[] = [];
   private history: RoundHistoryEntry[] = [];
   private events: SimulationEvent[] = [];
 
@@ -164,6 +326,7 @@ export class MirrorBreachSimulation {
       this.seedKey = seedKey;
     }
     this.isAttract = false;
+    this.attractFailures = 0;
     this.resetRunState();
     this.runDeadlineMs = this.nowMs() + RUN_HARD_CAP_S * 1000;
     this.phase = 'playing';
@@ -174,6 +337,7 @@ export class MirrorBreachSimulation {
       this.seedKey = seedKey;
     }
     this.isAttract = true;
+    this.attractFailures = 0;
     this.runDeadlineMs = null;
     this.resetRunState();
     this.phase = 'attract';
@@ -225,6 +389,8 @@ export class MirrorBreachSimulation {
       rewindPath: this.rewindPath,
       detonationProgress: this.detonationProgress,
       bannerText: this.bannerText,
+      demoWaypoints:
+        this.isAttract && this.demoWaypoints.length > 0 ? this.demoWaypoints.slice() : undefined,
       history: this.history.slice(),
       events: this.events.slice(),
     };
@@ -251,6 +417,7 @@ export class MirrorBreachSimulation {
     this.nextDetonationTickS = 0;
     this.fullBreachSettled = false;
     this.bannerText = null;
+    this.demoWaypoints = [];
     this.setupRound(1);
   }
 
@@ -297,6 +464,18 @@ export class MirrorBreachSimulation {
         ),
       };
     });
+
+    this.demoWaypoints =
+      this.isAttract && this.attractFailures >= 1
+        ? planDemoWaypoints(
+            this.arena,
+            this.playerPos,
+            this.arena.coreSpawn,
+            this.turret,
+            this.ghostTracks,
+            this.roundElapsedS,
+          )
+        : [];
   }
 
   private stepFixedTick(input: InputState): void {
@@ -343,6 +522,7 @@ export class MirrorBreachSimulation {
     }
 
     if (this.isAttract) {
+      this.attractFailures += 1;
       this.resetRunState();
       this.phase = 'attract';
       return;
@@ -469,6 +649,14 @@ export class MirrorBreachSimulation {
     this.updateTurret();
     this.updateGhosts();
     this.collectItems();
+    if (this.isAttract && this.demoWaypoints.length > 1) {
+      while (
+        this.demoWaypoints.length > 1 &&
+        this.distanceTo(this.demoWaypoints[0]!) <= DEMO_WP_REACH_PX
+      ) {
+        this.demoWaypoints.shift();
+      }
+    }
 
     if (this.coreCollected && this.distanceTo(this.arena.exit) <= EXIT_RADIUS_PX) {
       this.completeRound();
@@ -537,6 +725,16 @@ export class MirrorBreachSimulation {
       item.collected = true;
       if (item.kind === 'core') {
         this.coreCollected = true;
+        if (this.isAttract && this.attractFailures >= 1) {
+          this.demoWaypoints = planDemoWaypoints(
+            this.arena,
+            this.playerPos,
+            this.arena.exit,
+            this.turret,
+            this.ghostTracks,
+            this.roundElapsedS,
+          );
+        }
         this.events.push({ type: 'core_pickup', pos: item.pos, combo: this.comboMult });
       } else {
         this.comboMult += 1;
@@ -572,6 +770,7 @@ export class MirrorBreachSimulation {
       secondsLeft: this.roundTimeRemainingS,
     });
 
+    this.bannerText = null;
     this.hitstopTimerS = 0;
     this.rewindTimerS = 0;
     this.rewindProgress = 0;
@@ -643,6 +842,7 @@ export class MirrorBreachSimulation {
     });
 
     if (this.isAttract) {
+      this.attractFailures += 1;
       this.resetRunState();
       this.phase = 'attract';
       return;
@@ -657,7 +857,50 @@ export class MirrorBreachSimulation {
   }
 }
 
+function isProbeLethal(snapshot: EngineSnapshot, pos: Vec2): boolean {
+  if (
+    classifyConeHit(
+      snapshot.turret.pos,
+      snapshot.turret.angleDeg,
+      CONE_RANGE_PX + 14,
+      pos,
+      snapshot.arena.pillars,
+    ) === 'lethal'
+  ) {
+    return true;
+  }
+  for (const ghost of snapshot.ghosts) {
+    if (ghost.isWarmingUp) continue;
+    if (
+      classifyConeHit(ghost.pos, ghost.angleDeg, CONE_RANGE_PX + 14, pos, snapshot.arena.pillars) ===
+      'lethal'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function computeAttractInput(snapshot: EngineSnapshot): InputState {
+  if (snapshot.demoWaypoints && snapshot.demoWaypoints.length > 0) {
+    const wp = snapshot.demoWaypoints[0]!;
+    const dx = wp.x - snapshot.playerPos.x;
+    const dy = wp.y - snapshot.playerPos.y;
+    const len = Math.hypot(dx, dy);
+    if (len <= 1e-3) return { moveX: 0, moveY: 0 };
+    const ux = dx / len;
+    const uy = dy / len;
+    const probeDist = Math.min(len, 42);
+    const probe = {
+      x: snapshot.playerPos.x + ux * probeDist,
+      y: snapshot.playerPos.y + uy * probeDist,
+    };
+    if (isProbeLethal(snapshot, probe) && !isProbeLethal(snapshot, snapshot.playerPos)) {
+      return { moveX: 0, moveY: 0 };
+    }
+    return { moveX: ux, moveY: uy };
+  }
+
   const goal = snapshot.coreCollected ? snapshot.arena.exit : snapshot.arena.coreSpawn;
   let steerX = goal.x - snapshot.playerPos.x;
   let steerY = goal.y - snapshot.playerPos.y;

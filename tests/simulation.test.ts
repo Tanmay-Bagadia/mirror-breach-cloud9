@@ -345,4 +345,53 @@ describe('headless 120Hz simulation and state machine', () => {
     expect(afterSnap.bankedScore).toBe(baselineFinal.bankedScore);
     expect(afterSnap.events).toHaveLength(0);
   });
+
+  it('clears stale round banners when completing a round quickly so rewind banner is visible', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    clearCurrentRound(sim);
+    advanceThroughRewind(sim);
+    const { snap: r2Clear } = clearCurrentRound(sim);
+    expect(r2Clear.phase).toBe('hitstop');
+    expect(r2Clear.bannerText).toBeNull();
+  });
+
+  it.each(Array.from({ length: 24 }, (_, h) => `2026-12-25-${String(h).padStart(2, '0')}`))(
+    'recovers attract demo for %s to clear, rewind, and reach ghost_live within 30s',
+    (seedKey) => {
+      const sim = new MirrorBreachSimulation(seedKey);
+      sim.startAttractMode(seedKey);
+      let snap = sim.getSnapshot();
+      let sawClear = false;
+      let sawRewind = false;
+      let sawGhostLive = false;
+
+      let caughtCount = 0;
+      let coreCount = 0;
+      for (let frame = 0; frame < 1800; frame++) {
+        snap = sim.stepFrame(1 / 60, computeAttractInput(snap));
+        if (snap.phase === 'rewinding') sawRewind = true;
+        for (const ev of snap.events) {
+          if (ev.type === 'round_clear') sawClear = true;
+          if (ev.type === 'ghost_live') sawGhostLive = true;
+          if (ev.type === 'player_caught') caughtCount += 1;
+          if (ev.type === 'core_pickup') coreCount += 1;
+        }
+        if (sawClear && sawRewind && sawGhostLive) break;
+      }
+
+      const diag = `seed=${seedKey} caught=${caughtCount} cores=${coreCount} coreCollected=${snap.coreCollected} pos=(${Math.round(snap.playerPos.x)},${Math.round(snap.playerPos.y)}) core=(${snap.arena.coreSpawn.x},${snap.arena.coreSpawn.y}) turretCenter=${snap.turret.sweepCenterDeg} t=${snap.totalTimeElapsedS.toFixed(2)} rem=${snap.roundTimeRemainingS.toFixed(2)} wps=${snap.demoWaypoints?.length ?? 0}`;
+      expect(sawClear, diag).toBe(true);
+      expect(sawRewind, diag).toBe(true);
+      expect(sawGhostLive, diag).toBe(true);
+
+      // Manual start opens the exact requested hourly vault with zero demo recovery state
+      sim.startRun(seedKey);
+      const human = sim.getSnapshot();
+      expect(human.phase).toBe('playing');
+      expect(human.isAttract).toBe(false);
+      expect(human.seedKey).toBe(seedKey);
+      expect(human.round).toBe(1);
+      expect(human.demoWaypoints).toBeUndefined();
+    },
+  );
 });

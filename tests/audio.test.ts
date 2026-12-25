@@ -64,7 +64,12 @@ function makeFakeAudioContext() {
     disconnectCalls: number;
   }> = [];
   const noiseStarts: number[] = [];
-  const noiseSources: Array<{ disconnectCalls: number; onended: (() => void) | null }> = [];
+  const noiseSources: Array<{
+    startedAt: number | null;
+    stoppedAt: number | null;
+    disconnectCalls: number;
+    onended: (() => void) | null;
+  }> = [];
   const gainNodes: Array<{
     param: AudioParamLike;
     calls: Array<{ method: string; value: number; time: number }>;
@@ -164,7 +169,12 @@ function makeFakeAudioContext() {
       };
     },
     createBufferSource(): AudioBufferSourceNodeLike {
-      const record = { disconnectCalls: 0, onended: null as (() => void) | null };
+      const record = {
+        startedAt: null as number | null,
+        stoppedAt: null as number | null,
+        disconnectCalls: 0,
+        onended: null as (() => void) | null,
+      };
       noiseSources.push(record);
       return {
         buffer: null,
@@ -180,10 +190,11 @@ function makeFakeAudioContext() {
           record.disconnectCalls += 1;
         },
         start(when = 0) {
+          record.startedAt = when;
           noiseStarts.push(when);
         },
-        stop() {
-          // no-op
+        stop(when = 0) {
+          record.stoppedAt = when;
         },
       } as AudioBufferSourceNodeLike;
     },
@@ -286,6 +297,59 @@ describe('SoundEngine safety & event synthesis', () => {
     expect(fake.noiseSources[0]?.disconnectCalls).toBe(1);
     expect(fake.gainNodes.slice(1).every((node) => node.disconnectCalls === 1)).toBe(true);
     expect(fake.filters.every((filter) => filter.disconnectCalls === 1)).toBe(true);
+  });
+
+  it('stops active and future scheduled sources on resetRunState, cleans up once, and preserves mute/context', () => {
+    let contextCreates = 0;
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({
+      createContext: () => {
+        contextCreates += 1;
+        return fake.ctx;
+      },
+      random: () => 0.5,
+    });
+    engine.unlock();
+    engine.consumeEvents([
+      { type: 'rewind_start', round: 1 },
+      { type: 'full_breach', totalScore: 12000 },
+    ]);
+
+    const oldOscCount = fake.oscillators.length;
+    const oldNoiseCount = fake.noiseSources.length;
+    // Full breach chord schedules future oscillators up to +120ms ahead (1.0 -> 1.12).
+    expect(fake.oscillators.some((osc) => (osc.startedAt ?? 0) > fake.ctx.currentTime)).toBe(true);
+
+    fake.advanceTime(0.02);
+    const resetAt = fake.ctx.currentTime;
+    engine.resetRunState();
+
+    for (const osc of fake.oscillators.slice(0, oldOscCount)) {
+      expect(osc.stoppedAt).toBeCloseTo(resetAt, 6);
+    }
+    for (const noise of fake.noiseSources.slice(0, oldNoiseCount)) {
+      expect(noise.stoppedAt).toBeCloseTo(resetAt, 6);
+    }
+
+    // Firing onended afterwards must not double-disconnect any node.
+    fake.finishScheduledSources();
+    expect(fake.oscillators.slice(0, oldOscCount).every((osc) => osc.disconnectCalls === 1)).toBe(true);
+    expect(fake.noiseSources.slice(0, oldNoiseCount).every((n) => n.disconnectCalls === 1)).toBe(true);
+    expect(fake.gainNodes.slice(1).every((g) => g.disconnectCalls === 1)).toBe(true);
+    expect(fake.filters.every((f) => f.disconnectCalls === 1)).toBe(true);
+
+    // Context is reused and fresh pickups remain audible when unmuted.
+    expect(contextCreates).toBe(1);
+    engine.consumeEvents([{ type: 'core_pickup', pos: { x: 200, y: 200 }, combo: 2 }]);
+    expect(fake.oscillators.length).toBeGreaterThan(oldOscCount);
+
+    // Reset preserves mute state.
+    engine.setMuted(true);
+    engine.resetRunState();
+    expect(engine.isMuted()).toBe(true);
+    const mutedCount = fake.oscillators.length;
+    engine.consumeEvents([{ type: 'shard_pickup', pos: { x: 200, y: 200 }, combo: 2 }]);
+    expect(fake.oscillators.length).toBe(mutedCount);
   });
 
   it('safely no-ops when AudioContext is unavailable in headless environments', () => {

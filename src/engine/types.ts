@@ -146,6 +146,7 @@ export interface EngineSnapshot {
   readonly rewindPath: readonly GhostTuple[];
   readonly detonationProgress: number;
   readonly bannerText: string | null;
+  readonly demoWaypoints?: readonly Vec2[];
   readonly history: readonly RoundHistoryEntry[];
   readonly events: readonly SimulationEvent[];
 }
