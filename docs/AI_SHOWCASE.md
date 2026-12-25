@@ -17,3 +17,8 @@
 - Audit caught round-specific BFS retries changing the seed-selected pillar template; generation now retries placements against one template and keeps its fallback reachable.
 - Audit caught finite elapsed/duration ratios overflowing ghost phase arithmetic; playback now wraps elapsed time before interpolation to keep indexes and positions bounded.
 - Audit caught round time remaining positive by `2.1e-13s` at tick 1,800; simulation time now derives from the fixed-tick index.
+
+## M3 — 2026-12-25T09:21:02.623Z
+- **Branch / Commit:** `main` @ `9f12f30`
+- **Relay Checks:** `tsc --noEmit` PASS, `vitest` PASS, `vite build` PASS, `shadowBlur` 0 hits, `HANDOFF.md` 28/40 lines
+- **Tests:** Test Files  9 passed (9) | Tests  52 passed (52) | Duration  1.18s (transform 351ms, setup 0ms, collect 975ms, tests 1.13s, environment 1ms, prepare 245ms)

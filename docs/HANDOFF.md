@@ -1,28 +1,28 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Milestone 2 — Headless Engine (`src/engine/`) + 6 Engine Vitest Suites (TDD verified)
-- **Next Milestone:** Milestone 3 — Canvas 2D Renderer & `0.5x` Offscreen Bloom (`src/render/`: palette, sprites, effects, renderer)
-- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 8 files / 45 tests PASS | `vite build` PASS
+- **Last Completed Milestone:** Milestone 3 — Pure-Math Canvas 2D Renderer, `0.5x` Offscreen Bloom & Playable `rAF` Loop
+- **Next Milestone:** Milestone 4 — Procedural Web Audio API Synthesizer (`src/audio/synth.ts`)
+- **Build / Test Baseline:** `tsc --noEmit` PASS | `vitest` 9 files / 52 tests PASS | `vite build` PASS
 
-## Completed Engine Modules (`src/engine/` — Zero DOM/Canvas/Audio)
-- `types.ts`: locked constants (`FIXED_DT=1/120`, `MAX_FRAME_DT=0.05`, `VISUAL_CONE_DEG=60`, `LETHAL_CONE_DEG=42`, `CONE_RANGE_PX=340`, `GHOST_WARMUP_S=1.2`, `HITSTOP_S=0.045`, `REWIND_DURATION_S=0.6`, `DETONATION_DURATION_S=3.0`, `MAX_GHOST_FRAMES=451`) & types (`Vec2`, `Rect`, `InputState`, `GhostTuple`, `GhostTrack`, `ActiveGhost`, `TurretState`, `CollectibleEntity`, `ArenaLayout`, `SimulationEvent`, `RoundHistoryEntry`, `EngineSnapshot`).
-- `rng.ts`: `getHourlySeedKey(date?)`, `hashSeedKey(key)` (FNV-1a), `mulberry32(seed)`.
-- `arena.ts`: `CORNER_ROTATION` (4 distinct non-overlapping corners), 4 symmetric cover templates (vault-stable across Rounds 1–4), inner-60% Core + 2 Gold Shards + central turret, `isArenaReachable`, `generateArena`.
-- `raycast.ts`: `normalizeAngleRad/Deg`, `shortestAngleDiffRad`, `rectToSegments`, `castRayToSegments`, `computeVisibilityCone`, `hasLineOfSight` (`±0.0001 rad` corner rays, zero pillar bleed).
-- `physics.ts`: `classifyConeHit` (`75%` hurtbox, `42°` lethal core, `18°`/`12px` graze fringe, LOS-gated), `movePlayerWithPillars`, `computeRoundScore`.
-- `ghost.ts`: `GhostRecorder` (`30Hz` every 4 ticks, integer tuples `<= 451`), `samplePingPongFrame` (bounded cycle phase, safe bounds, `+180°` reverse).
-- `simulation.ts`: `MirrorBreachSimulation` (`startRun`, `startAttractMode`, `stepFrame`, `getSnapshot`), `computeAttractInput`; round timer derives from 120Hz tick index.
+## Completed Render & Entry Modules (`src/render/` + `src/main.ts`)
+- `src/render/palette.ts`: locked `PALETTE` (`#070B14`, `#132038`, `#22D3EE`, `#F43F5E`, `#F59E0B`, `#F8FAFC`) + `hexToRgba`.
+- `src/render/sprites.ts`: `BLOOM_SCALE=0.5` (`640×360`), `createGlowSpriteAtlas` (pre-baked radial orbs: cyan/crimson/gold/white + static backdrop/bloom buffers), `bakeArenaBackdrop` (obsidian floor, PCB traces, beveled hatched pillars cached once per `seedKey`).
+- `src/render/effects.ts`: `RIBBON_CAPACITY=20`, `MotionRibbon` (zero-alloc `Float32Array` ring buffer, `8px->1px`), `DampedSpring`, `ParticlePool` (160 cap), `FloatingPopupPool` (12 cap), `interpolatePos`, `sampleRewindPath`, `formatRoundTimer`.
+- `src/render/renderer.ts`: `CanvasRenderer` (`resize`, `render`, `resetEffects`, `setShowCanvasHud`) — ray-casted `60°` cones with distinct `42°` lethal core, `1.2s` wireframe warm-up ring, dotted patrol paths, `0.6s` white-to-crimson rewind chevrons, `3s` detonation arcs, `'lighter'` `0.5x` bloom, built-in minimal top telemetry strip & round banner.
+- `src/main.ts`: live Attract Mode on boot, any-key start, `WASD`/Arrows movement, `<50ms` `R` instant reset, `12s` idle return to Attract Mode.
 
-## Passing Test Suites (`tests/` — 8 files / 45 tests)
-- `seed.test.ts` (7), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (10), `ghost.test.ts` (5), `simulation.test.ts` (8, uses `tests/helpers/navigate.ts`), `smoke.test.ts` (1), `render-invariants.test.ts` (5).
+## Passing Test Suites (`tests/` — 9 files / 52 tests)
+- Engine: `seed.test.ts` (7), `rotation.test.ts` (2), `raycast.test.ts` (7), `hitbox.test.ts` (10), `ghost.test.ts` (5), `simulation.test.ts` (8).
+- Render & Scaffold: `render-helpers.test.ts` (7), `render-invariants.test.ts` (5, AST guard), `smoke.test.ts` (1).
 
 ## Locked Invariants & Gates (`npm run relay`)
-- Zero DOM/Canvas/Audio globals inside `src/engine/`; zero `shadowBlur` in `src/render/` (AST guard + relay literal check).
+- Zero DOM/Canvas/Audio in `src/engine/` (untouched in M3); zero `shadowBlur` in `src/render/` (AST guard + relay literal check).
 - `docs/HANDOFF.md` <= 40 lines; `docs/REVIEW_PACKET.md` <= 60 lines (gitignored); follow `docs/COMMIT_RULES.md`.
-- Note: `src/engine/leaderboard.ts` remains deferred to Milestone 5 per `docs/PLAN.md`.
+- Note: `src/render/bootstrap.ts` kept untouched; `src/engine/leaderboard.ts` & `src/ui/` stay for Milestone 5.
 
-## Next Chat Entry Point (Milestone 3 — Canvas 2D Renderer & Offscreen Bloom)
-- Read `docs/HANDOFF.md`, `docs/PLAN.md` (Milestone 4 section), `docs/SPEC.md` (Sections 3, 4.6, 5), and `.agents/skills/canvas-math-synth/SKILL.md`.
-- Implement `src/render/palette.ts`, `src/render/sprites.ts` (pre-baked radial glow sprites + `640×360` bloom canvas), `src/render/effects.ts` (`MotionRibbon`, `DampedSpring`, `ParticlePool`), and `src/render/renderer.ts` consuming `EngineSnapshot` only.
-- Wire `CanvasRenderer` into `src/main.ts` (`rAF` + alpha interpolation), keep zero `shadowBlur`, verify via `npm run relay -- --log M3`.
+## Next Chat Entry Point (Milestone 4 — Web Audio API Procedural Synth)
+- Read `docs/HANDOFF.md`, `docs/PLAN.md` (Task 4.2 Web Audio section), `docs/SPEC.md` (Sections 2 & 4.6), and `.agents/skills/canvas-math-synth/SKILL.md`.
+- Implement `src/audio/synth.ts` (`SoundEngine`: `unlock()`, `setMuted(muted)`, `consumeEvents(events)`), zero external audio files.
+- Enforce pentatonic pitch ladder (`261.63 * 2^(PENTATONIC[n%10]/12)`, `±1.5%` micro-detune), `12/sec` voice cap, and `0.6s` tape-rewind sawtooth + noise sweep (`220Hz -> 1320Hz`).
+- Wire `SoundEngine` into `src/main.ts` (`M` mute toggle, unlock on first gesture) and add pure-math Web Audio helper Vitest tests; run `npm run relay -- --log M4`.
