@@ -447,25 +447,42 @@ export function encodeQrMatrix(text: string): boolean[][] {
   return bestMatrix;
 }
 
+export const DEFAULT_QR_TARGET_PX = 212;
+
 export function drawQrToCanvas(
   canvas: HTMLCanvasElement,
   text: string,
   fg = '#070B14',
   bg = '#F8FAFC',
   quietZoneModules = 4,
+  targetSizePx = DEFAULT_QR_TARGET_PX,
 ): boolean[][] {
+  // Always clear and hide before encoding so failures never leave a stale symbol visible.
+  const prevCtx = canvas.getContext('2d');
+  if (prevCtx) {
+    prevCtx.clearRect(0, 0, canvas.width || 0, canvas.height || 0);
+  }
+  canvas.hidden = true;
+
   const matrix = encodeQrMatrix(text);
   const count = matrix.length;
   const totalModules = count + quietZoneModules * 2;
-  const sizePx = Math.max(totalModules * 2, Math.min(canvas.width || 220, canvas.height || 220));
-  const modulePx = Math.max(2, Math.floor(sizePx / totalModules));
+  const safeTargetPx = Math.max(totalModules * 2, Math.round(targetSizePx));
+  const modulePx = Math.max(2, Math.floor(safeTargetPx / totalModules));
   const renderPx = modulePx * totalModules;
 
   canvas.width = renderPx;
   canvas.height = renderPx;
 
   const ctx = canvas.getContext('2d');
-  if (!ctx) return matrix;
+  if (!ctx) {
+    throw new Error('QR 2D canvas context unavailable');
+  }
+
+  if (canvas.style) {
+    canvas.style.width = `${renderPx}px`;
+    canvas.style.height = `${renderPx}px`;
+  }
 
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, renderPx, renderPx);
@@ -479,5 +496,6 @@ export function drawQrToCanvas(
     }
   }
 
+  canvas.hidden = false;
   return matrix;
 }

@@ -1,24 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import type { RoundHistoryEntry } from '../src/engine/types';
+import type { EngineSnapshot, RoundHistoryEntry } from '../src/engine/types';
+import { generateArena } from '../src/engine/arena';
 import {
   buildResultShareUrl,
+  cleanInitialsInput,
   computeProjectedRank,
   computeRankDeltaText,
   formatRunStoryGrid,
   insertLeaderboardEntry,
   LEADERBOARD_LIMIT,
   loadLeaderboard,
+  parseExactInitials,
   parseSharedResult,
   qualifiesForTop5,
   resolveShareBaseUrl,
   sanitizeInitials,
   saveLeaderboard,
   SEED_DEMO_LEADERBOARD,
+  seedDefaultBoard,
   type LeaderboardEntry,
   type StorageLike,
 } from '../src/ui/leaderboard';
 import { InactivityTracker } from '../src/ui/booth';
-import { computePenalty, encodeQrMatrix } from '../src/ui/qr';
+import { HudOverlay } from '../src/ui/hud';
+import { ProofCardOverlay } from '../src/ui/proofCard';
+import { computePenalty, drawQrToCanvas, encodeQrMatrix } from '../src/ui/qr';
 
 class MemoryStorage implements StorageLike {
   private readonly map = new Map<string, string>();
@@ -82,6 +88,105 @@ describe('booth leaderboard & share helpers', () => {
     expect(qualifiesForTop5(4321, board)).toBe(true);
     expect(qualifiesForTop5(4320, board)).toBe(false);
     expect(qualifiesForTop5(0, board)).toBe(false);
+
+    // Complete-entry tiebreak parity across preview, qualification, delta, and insertion.
+    const seeded = seedDefaultBoard('2026-12-25-09');
+    const fifth = seeded[4]!;
+    const cases: Array<{ label: string; entry: LeaderboardEntry; expectIn: boolean; expectRank: number }> = [
+      {
+        label: 'faster tie beats #5',
+        entry: { ...fifth, initials: 'XYZ', totalTimeS: 20.0, timestamp: 999 },
+        expectIn: true,
+        expectRank: 5,
+      },
+      {
+        label: 'slower tie loses to #5',
+        entry: { ...fifth, initials: 'SLW', totalTimeS: 25.0, timestamp: 999 },
+        expectIn: false,
+        expectRank: 6,
+      },
+      {
+        label: 'more rounds beats #5',
+        entry: { ...fifth, initials: 'RND', roundsCleared: 3, totalTimeS: 30.0, timestamp: 999 },
+        expectIn: true,
+        expectRank: 5,
+      },
+      {
+        label: 'exact tie with earlier timestamp beats #5',
+        entry: { ...fifth, initials: 'EAR', timestamp: 1 },
+        expectIn: true,
+        expectRank: 5,
+      },
+      {
+        label: 'exact tie with later timestamp loses to #5',
+        entry: { ...fifth, initials: 'LTE', timestamp: 999 },
+        expectIn: false,
+        expectRank: 6,
+      },
+    ];
+    for (const tc of cases) {
+      const projected = computeProjectedRank(tc.entry, seeded);
+      const qualifies = qualifiesForTop5(tc.entry, seeded);
+      const inserted = insertLeaderboardEntry(seeded, tc.entry);
+      const idx = inserted.findIndex((e) => e.initials === tc.entry.initials);
+      expect(projected, tc.label).toBe(tc.expectRank);
+      expect(qualifies, tc.label).toBe(tc.expectIn);
+      expect(idx !== -1, tc.label).toBe(tc.expectIn);
+      if (tc.expectIn) {
+        expect(idx + 1, tc.label).toBe(tc.expectRank);
+      } else {
+        expect(computeRankDeltaText(tc.entry, seeded), tc.label).toContain('LOST TIEBREAK');
+      }
+    }
+  });
+
+  it('validates stored rows per seed, avoids duplicate demo fillers, and reports save success', () => {
+    const seedA = '2026-12-25-09';
+    const seedB = '2026-12-25-10';
+    const store = new MemoryStorage();
+
+    // Foreign seed + invalid roundsCleared/initials/types are rejected completely.
+    store.setItem(
+      `mirror-breach:lb:${seedA}`,
+      JSON.stringify([
+        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedB, roundsCleared: 77 },
+        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, initials: 'a!' },
+        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, totalTimeS: -2 },
+        { ...SEED_DEMO_LEADERBOARD[0]!, seedKey: seedA, grazes: 1.5 },
+      ]),
+    );
+    const cleaned = loadLeaderboard(seedA, store);
+    expect(cleaned).toEqual(seedDefaultBoard(seedA));
+
+    // Partial board containing first 4 demo rows fills only the single absent demo row (NRD).
+    store.setItem(`mirror-breach:lb:${seedA}`, JSON.stringify(seedDefaultBoard(seedA).slice(0, 4)));
+    const filled = loadLeaderboard(seedA, store);
+    expect(filled).toHaveLength(LEADERBOARD_LIMIT);
+    expect(filled.map((e) => e.initials)).toEqual(['C9X', 'BLZ', 'VEX', 'KAI', 'NRD']);
+
+    // Malformed JSON and throwing reads safely fall back to defaults.
+    store.setItem(`mirror-breach:lb:${seedA}`, '{not-json');
+    expect(loadLeaderboard(seedA, store)).toEqual(seedDefaultBoard(seedA));
+    const deniedStorage: StorageLike = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    expect(loadLeaderboard(seedA, deniedStorage)).toEqual(seedDefaultBoard(seedA));
+    expect(saveLeaderboard(seedA, filled, deniedStorage)).toBe(false);
+
+    // Valid write returns true and reloads cleanly.
+    expect(saveLeaderboard(seedA, filled, store)).toBe(true);
+    expect(loadLeaderboard(seedA, store).map((e) => e.initials)).toEqual(['C9X', 'BLZ', 'VEX', 'KAI', 'NRD']);
+    expect(parseExactInitials('')).toBeNull();
+    expect(parseExactInitials('!')).toBeNull();
+    expect(parseExactInitials('A')).toBeNull();
+    expect(parseExactInitials('AL')).toBeNull();
+    expect(parseExactInitials('rm9')).toBe('RM9');
+    expect(cleanInitialsInput('r!m9z')).toBe('RM9');
   });
 
   it('formats an exact 5-line emoji Run-Story Grid and share URL', () => {
@@ -472,5 +577,378 @@ describe('shared result parsing, share base resolution, and inactivity tracker',
     expect(tracker.isExpired(20_000, true)).toBe(false);
     expect(tracker.isExpired(31_999, false)).toBe(false);
     expect(tracker.isExpired(32_000, false)).toBe(true);
+  });
+});
+
+interface FakeElement {
+  tagName: string;
+  className: string;
+  hidden: boolean;
+  disabled: boolean;
+  value: string;
+  textContent: string;
+  dataset: Record<string, string>;
+  style: Record<string, string>;
+  children: FakeElement[];
+  width: number;
+  height: number;
+  offsetWidth: number;
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+    contains: (name: string) => boolean;
+  };
+  focused: boolean;
+  listeners: Map<string, Array<(ev: unknown) => void>>;
+  _innerHTML: string;
+  innerHTML: string;
+  appendChild: (child: FakeElement) => FakeElement;
+  append: (...children: FakeElement[]) => void;
+  addEventListener: (type: string, cb: (ev: unknown) => void) => void;
+  dispatch: (type: string, ev?: Record<string, unknown>) => void;
+  setAttribute: (k: string, v: string) => void;
+  querySelector: (selector: string) => FakeElement | null;
+  focus: () => void;
+  blur: () => void;
+  getContext: (kind: string) => unknown;
+}
+
+function makeFakeDom() {
+  const byClass = new Map<string, FakeElement>();
+  const classes = new WeakMap<FakeElement, Set<string>>();
+  let activeElement: FakeElement | null = null;
+  let fillRectCalls: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
+  let clearRectCalls = 0;
+  let ctxAvailable = true;
+
+  const makeEl = (tagName: string, className = ''): FakeElement => {
+    const cls = new Set(className.split(/\s+/).filter(Boolean));
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+    const el: FakeElement = {
+      tagName: tagName.toUpperCase(),
+      className,
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      dataset: {},
+      style: {},
+      children: [],
+      width: 212,
+      height: 212,
+      offsetWidth: 0,
+      focused: false,
+      listeners,
+      _innerHTML: '',
+      get innerHTML() {
+        return el._innerHTML;
+      },
+      set innerHTML(val: string) {
+        el._innerHTML = val;
+        if (val === '') {
+          el.children = [];
+          return;
+        }
+        const re = /class="([^"]+)"/g;
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(val)) !== null) {
+          const names = match[1]!.split(/\s+/).filter(Boolean);
+          const child = makeEl('div', match[1]!);
+          for (const n of names) byClass.set(`.${n}`, child);
+          el.children.push(child);
+        }
+      },
+      classList: {
+        add: (name: string) => {
+          cls.add(name);
+        },
+        remove: (name: string) => {
+          cls.delete(name);
+        },
+        contains: (name: string) => cls.has(name),
+      },
+      appendChild: (child: FakeElement) => {
+        el.children.push(child);
+        for (const n of child.className.split(/\s+/).filter(Boolean)) {
+          byClass.set(`.${n}`, child);
+        }
+        return child;
+      },
+      append: (...nodes: FakeElement[]) => {
+        for (const n of nodes) el.appendChild(n);
+      },
+      addEventListener: (type: string, cb: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(cb);
+        listeners.set(type, list);
+      },
+      dispatch: (type: string, ev: Record<string, unknown> = {}) => {
+        for (const cb of listeners.get(type) ?? []) {
+          cb({ preventDefault: () => {}, ...ev });
+        }
+      },
+      setAttribute: () => {},
+      querySelector: (selector: string) => byClass.get(selector) ?? null,
+      focus: () => {
+        el.focused = true;
+        activeElement = el;
+      },
+      blur: () => {
+        el.focused = false;
+        if (activeElement === el) activeElement = null;
+      },
+      getContext: () => {
+        if (!ctxAvailable) return null;
+        const fakeCtx = {
+          fillStyle: '#000',
+          clearRect: () => {
+            clearRectCalls += 1;
+          },
+          fillRect(x: number, y: number, w: number, h: number) {
+            fillRectCalls.push({ x, y, w, h, fill: String(fakeCtx.fillStyle) });
+          },
+        };
+        return fakeCtx;
+      },
+    };
+    classes.set(el, cls);
+    return el;
+  };
+
+  const doc = {
+    createElement: (tag: string) => makeEl(tag),
+    get activeElement() {
+      return activeElement;
+    },
+  };
+
+  return {
+    doc,
+    makeEl,
+    byClass,
+    getFillRects: () => fillRectCalls,
+    resetFillRects: () => {
+      fillRectCalls = [];
+    },
+    getClearRectCalls: () => clearRectCalls,
+    setCtxAvailable: (ok: boolean) => {
+      ctxAvailable = ok;
+    },
+    getActive: () => activeElement,
+  };
+}
+
+function makeSnapshot(overrides: Partial<EngineSnapshot>): EngineSnapshot {
+  const seedKey = overrides.seedKey ?? '2026-12-25-09';
+  const round = overrides.round ?? 1;
+  const arena = generateArena(seedKey, round);
+  return {
+    phase: 'playing',
+    isAttract: false,
+    renderAlpha: 0,
+    seedKey,
+    round,
+    roundTimeRemainingS: 12,
+    totalTimeElapsedS: 10,
+    bankedScore: 15000,
+    comboMult: 2,
+    playerPos: arena.spawn,
+    prevPlayerPos: arena.spawn,
+    playerAngleDeg: 0,
+    coreCollected: false,
+    arena,
+    collectibles: [],
+    ghosts: [],
+    ghostTracks: [],
+    turret: {
+      id: 'central-turret',
+      pos: arena.turretOrigin,
+      angleDeg: 0,
+      sweepCenterDeg: 0,
+      sweepAmpDeg: 50,
+      sweepHz: 0.25,
+      grazeCooldownS: 0,
+      conePolygon: [],
+    },
+    rewindProgress: 0,
+    rewindPath: [],
+    detonationProgress: 0,
+    bannerText: null,
+    history: [{ round: 1, cleared: true, secondsRemaining: 10, grazes: 1, shardsCollected: 0, bankedScore: 15000 }],
+    events: [],
+    ...overrides,
+  };
+}
+
+describe('QR sizing stability, proof card validation, and HUD messaging', () => {
+  it('keeps constant integer backing size and 4-module quiet zone across 20 V5/V4 alternations and clears on error', () => {
+    const dom = makeFakeDom();
+    const canvas = dom.makeEl('canvas');
+    canvas.width = 212;
+    canvas.height = 212;
+    const v5Url = 'https://mirror-breach.pages.dev/?seed=2026-12-25-09&score=14200&rounds=4&grazes=6';
+    const v4Url = 'https://mirror-breach.pages.dev/?seed=2026-12-25-09&score=0&rounds=0&grazes=0';
+
+    const widthsByVersion = new Map<string, number>();
+    for (let i = 0; i < 20; i++) {
+      const isV5 = i % 2 === 0;
+      const url = isV5 ? v5Url : v4Url;
+      dom.resetFillRects();
+      const matrix = drawQrToCanvas(canvas as unknown as HTMLCanvasElement, url, '#070B14', '#F8FAFC', 4);
+      const totalModules = matrix.length + 8;
+      const modulePx = canvas.width / totalModules;
+      expect(Number.isInteger(modulePx)).toBe(true);
+      const key = isV5 ? 'V5' : 'V4';
+      const seen = widthsByVersion.get(key);
+      if (seen === undefined) widthsByVersion.set(key, canvas.width);
+      else expect(canvas.width).toBe(seen);
+
+      const darkRects = dom.getFillRects().slice(1);
+      const qzPx = 4 * modulePx;
+      for (const r of darkRects) {
+        expect(r.x).toBeGreaterThanOrEqual(qzPx);
+        expect(r.y).toBeGreaterThanOrEqual(qzPx);
+        expect(r.x + r.w).toBeLessThanOrEqual(canvas.width - qzPx);
+        expect(r.y + r.h).toBeLessThanOrEqual(canvas.height - qzPx);
+      }
+      expect(canvas.hidden).toBe(false);
+    }
+
+    // Overcapacity 272-byte ASCII payload clears and hides instead of leaving a stale QR.
+    const clearsBefore = dom.getClearRectCalls();
+    expect(() => drawQrToCanvas(canvas as unknown as HTMLCanvasElement, 'A'.repeat(272))).toThrow();
+    expect(dom.getClearRectCalls()).toBeGreaterThan(clearsBefore);
+    expect(canvas.hidden).toBe(true);
+
+    // Retry short URL restores crisp symbol cleanly.
+    drawQrToCanvas(canvas as unknown as HTMLCanvasElement, v4Url);
+    expect(canvas.hidden).toBe(false);
+    expect(canvas.width).toBe(widthsByVersion.get('V4'));
+
+    // Unavailable 2D context hides canvas and throws.
+    dom.setCtxAvailable(false);
+    expect(() => drawQrToCanvas(canvas as unknown as HTMLCanvasElement, v4Url)).toThrow();
+    expect(canvas.hidden).toBe(true);
+  });
+
+  it('requires 3 initials, handles Escape/failed storage, and displays timeout/R4 copy accurately', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    const mem = new MemoryStorage();
+    let failWrites = false;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => mem.getItem(k),
+      setItem: (k: string, v: string) => {
+        if (failWrites) throw new Error('QuotaExceededError');
+        mem.setItem(k, v);
+      },
+    };
+
+    try {
+      const topRoot = dom.makeEl('div');
+      const stageRoot = dom.makeEl('div');
+      let updates = 0;
+      const card = new ProofCardOverlay(stageRoot as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {
+          updates += 1;
+        },
+      });
+      const board = seedDefaultBoard('2026-12-25-09');
+      const input = dom.byClass.get('.proof-initials-input')!;
+      const saveBtn = dom.byClass.get('.proof-save-btn')!;
+      const note = dom.byClass.get('.proof-saved-note')!;
+      const outcome = dom.byClass.get('.proof-outcome')!;
+
+      // Timeout outcome uses engine failure banner instead of hardcoded CAUGHT.
+      card.show(makeSnapshot({ phase: 'caught', round: 1, bannerText: 'TIME EXPIRED — ROUND 1' }), board);
+      expect(outcome.textContent).toBe('TIME EXPIRED — ROUND 1');
+
+      // Empty and partial initials rejected on both Enter and button click with retained focus.
+      for (const bad of ['', '!', 'A', 'AL']) {
+        input.value = bad;
+        input.dispatch('keydown', { key: 'Enter' });
+        expect(updates).toBe(0);
+        expect(note.hidden).toBe(false);
+        expect(note.dataset.warning).toBe('true');
+        expect(dom.getActive()).toBe(input);
+
+        saveBtn.dispatch('click');
+        expect(updates).toBe(0);
+        expect(dom.getActive()).toBe(input);
+      }
+
+      // Escape dismisses focus without saving.
+      input.value = 'RM9';
+      input.dispatch('keydown', { key: 'Escape' });
+      expect(updates).toBe(0);
+      expect(dom.getActive()).toBeNull();
+
+      // Failed storage write preserves in-memory board and shows "Session only."
+      failWrites = true;
+      input.value = 'rm9';
+      input.dispatch('keydown', { key: 'Enter' });
+      expect(updates).toBe(1);
+      expect(input.value).toBe('RM9');
+      expect(input.disabled).toBe(true);
+      expect(note.textContent).toContain('Session only.');
+      expect(dom.getActive()).toBeNull();
+
+      // Successful write reports durable save (full breach requires all 4 rounds cleared).
+      failWrites = false;
+      card.show(
+        makeSnapshot({
+          phase: 'summary',
+          round: 4,
+          bannerText: 'FULL BREACH — ×2 BONUS',
+          history: [1, 2, 3, 4].map((r) => ({
+            round: r as 1 | 2 | 3 | 4,
+            cleared: true,
+            secondsRemaining: 8,
+            grazes: 1,
+            shardsCollected: 0,
+            bankedScore: 3750,
+          })),
+        }),
+        board,
+      );
+      expect(outcome.textContent).toBe('FULL BREACH x2');
+      input.value = 'ab1';
+      saveBtn.dispatch('click');
+      expect(updates).toBe(2);
+      expect(note.textContent).toContain('SAVED AB1 TO 2026-12-25-09');
+      expect(loadLeaderboard('2026-12-25-09', mem)[0]?.initials).toBe('AB1');
+
+      // HUD keeps banner inside reserved topRoot, shows attract instruction, objective switch, and R4 tally.
+      const hud = new HudOverlay(topRoot as unknown as HTMLElement, stageRoot as unknown as HTMLElement, {
+        onToggleMute: () => {},
+        onStartFromAttract: () => {},
+      });
+      const bannerSlot = dom.byClass.get('.hud-banner-slot')!;
+      const bannerEl = dom.byClass.get('.hud-banner')!;
+      expect(topRoot.children.includes(bannerSlot)).toBe(true);
+      expect(stageRoot.children.includes(bannerEl)).toBe(false);
+
+      hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false);
+      expect(bannerEl.textContent).toBe('WASD / arrows · take the large gold core → exit · avoid red');
+
+      hud.update(makeSnapshot({ phase: 'playing', coreCollected: false }), board, false);
+      expect(bannerEl.textContent).toContain('GOLD CORE');
+      hud.update(makeSnapshot({ phase: 'playing', coreCollected: true }), board, false);
+      expect(bannerEl.textContent).toContain('EXIT');
+
+      for (const r of [1, 2, 3] as const) {
+        hud.update(makeSnapshot({ phase: 'rewinding', round: r }), board, false);
+        expect(bannerEl.textContent).toBe(`REWINDING — GHOST 0${r} LOCKED FOR R${r + 1}`);
+      }
+      hud.update(makeSnapshot({ phase: 'rewinding', round: 4 }), board, false);
+      expect(bannerEl.textContent).toBe('REWINDING — PREPARING FINAL TALLY');
+      expect(bannerEl.dataset.accent).toBe('gold');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
   });
 });

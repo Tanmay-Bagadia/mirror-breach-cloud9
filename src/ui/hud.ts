@@ -17,6 +17,7 @@ export class HudOverlay {
   private readonly paceFill: HTMLElement;
   private readonly scoreValue: HTMLElement;
   private readonly comboBadge: HTMLElement;
+  private readonly bannerSlot: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly attractEl: HTMLElement;
   private readonly attractList: HTMLElement;
@@ -26,6 +27,7 @@ export class HudOverlay {
   private lastCombo = 1;
   private lastBoardKey = '';
   private lastBannerText: string | null = null;
+  private lastBannerAccent = '';
   private lastMuted: boolean | null = null;
 
   constructor(
@@ -45,6 +47,7 @@ export class HudOverlay {
             <span class="hud-mute-text">AUDIO ON</span>
             <kbd>M</kbd>
           </button>
+          <span class="hud-key-hint"><kbd>R</kbd> RESET</span>
         </div>
       </div>
       <div class="hud-center">
@@ -86,10 +89,14 @@ export class HudOverlay {
       this.muteBtn.blur();
     });
 
+    // Reserved non-overlapping status/banner strip above the canvas
+    this.bannerSlot = document.createElement('div');
+    this.bannerSlot.className = 'hud-banner-slot';
     this.bannerEl = document.createElement('div');
     this.bannerEl.className = 'hud-banner';
     this.bannerEl.hidden = true;
-    stageRoot.appendChild(this.bannerEl);
+    this.bannerSlot.appendChild(this.bannerEl);
+    topRoot.appendChild(this.bannerSlot);
 
     this.attractEl = document.createElement('aside');
     this.attractEl.className = 'attract-overlay';
@@ -102,7 +109,10 @@ export class HudOverlay {
         </div>
         <ol class="attract-list"></ol>
       </div>
-      <button type="button" class="attract-prompt">PRESS ANY KEY TO BREACH</button>
+      <div class="attract-cta-wrap">
+        <div class="attract-controls-hint">KEYBOARD REQUIRED</div>
+        <button type="button" class="attract-prompt">PRESS ANY KEY TO BREACH</button>
+      </div>
     `;
     stageRoot.appendChild(this.attractEl);
 
@@ -149,24 +159,36 @@ export class HudOverlay {
     }
     this.lastCombo = snapshot.comboMult;
 
-    // Round banner (only during active transitions, hidden on attract/proof card)
+    // Reserved strip content: transition banners, objective cue, or attract instruction (never covers canvas)
     let banner: string | null = null;
     let accent = 'cyan';
-    if (
-      !snapshot.isAttract &&
+    if (snapshot.isAttract) {
+      banner = 'WASD / arrows · take the large gold core → exit · avoid red';
+      accent = 'muted';
+    } else if (
       snapshot.bannerText &&
       (snapshot.phase === 'playing' || snapshot.phase === 'detonating' || snapshot.phase === 'rewinding')
     ) {
       banner = snapshot.bannerText;
       accent = snapshot.phase === 'detonating' ? 'gold' : 'cyan';
-    } else if (!snapshot.isAttract && snapshot.phase === 'rewinding') {
-      const nextRound = Math.min(TOTAL_ROUNDS, snapshot.round + 1);
-      banner = `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${nextRound}`;
-      accent = 'cyan';
+    } else if (snapshot.phase === 'rewinding') {
+      if (snapshot.round >= TOTAL_ROUNDS) {
+        banner = 'REWINDING — PREPARING FINAL TALLY';
+        accent = 'gold';
+      } else {
+        banner = `REWINDING — GHOST 0${snapshot.round} LOCKED FOR R${snapshot.round + 1}`;
+        accent = 'cyan';
+      }
+    } else if (snapshot.phase === 'playing') {
+      banner = snapshot.coreCollected
+        ? 'OBJECTIVE: EXIT LIVE — REACH EXIT'
+        : 'OBJECTIVE: TAKE THE LARGE GOLD CORE';
+      accent = snapshot.coreCollected ? 'cyan' : 'gold';
     }
 
-    if (banner !== this.lastBannerText) {
+    if (banner !== this.lastBannerText || accent !== this.lastBannerAccent) {
       this.lastBannerText = banner;
+      this.lastBannerAccent = accent;
       if (banner) {
         this.bannerEl.textContent = banner;
         this.bannerEl.dataset.accent = accent;

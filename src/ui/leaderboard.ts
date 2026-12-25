@@ -24,6 +24,7 @@ export interface SharedResult {
 }
 
 const SEED_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})$/;
+const INITIALS_RE = /^[A-Z0-9]{3}$/;
 const UINT_RE = /^\d+$/;
 const MAX_SHARED_SCORE = 1_000_000;
 const MAX_SHARED_GRAZES = 999;
@@ -84,9 +85,17 @@ export const SEED_DEMO_LEADERBOARD: readonly LeaderboardEntry[] = [
   },
 ];
 
+export function cleanInitialsInput(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+}
+
+export function parseExactInitials(raw: string): string | null {
+  const cleaned = cleanInitialsInput(raw);
+  return INITIALS_RE.test(cleaned) ? cleaned : null;
+}
+
 export function sanitizeInitials(raw: string): string {
-  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
-  return cleaned.padEnd(3, '_').replace(/_/g, '') || 'YOU';
+  return cleanInitialsInput(raw) || 'YOU';
 }
 
 export function seedDefaultBoard(seedKey: string): LeaderboardEntry[] {
@@ -96,15 +105,29 @@ export function seedDefaultBoard(seedKey: string): LeaderboardEntry[] {
   }));
 }
 
+export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
+  if (b.score !== a.score) return b.score - a.score;
+  if (b.roundsCleared !== a.roundsCleared) return b.roundsCleared - a.roundsCleared;
+  if (a.totalTimeS !== b.totalTimeS) return a.totalTimeS - b.totalTimeS;
+  return a.timestamp - b.timestamp;
+}
+
 export function sortLeaderboard(entries: readonly LeaderboardEntry[]): LeaderboardEntry[] {
-  return [...entries]
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (b.roundsCleared !== a.roundsCleared) return b.roundsCleared - a.roundsCleared;
-      if (a.totalTimeS !== b.totalTimeS) return a.totalTimeS - b.totalTimeS;
-      return a.timestamp - b.timestamp;
-    })
-    .slice(0, LEADERBOARD_LIMIT);
+  return [...entries].sort(compareLeaderboardEntries).slice(0, LEADERBOARD_LIMIT);
+}
+
+function toCandidateEntry(candidate: LeaderboardEntry | number): LeaderboardEntry {
+  if (typeof candidate !== 'number') return candidate;
+  return {
+    initials: 'YOU',
+    score: candidate,
+    fullBreach: false,
+    roundsCleared: 0,
+    grazes: 0,
+    totalTimeS: Number.POSITIVE_INFINITY,
+    seedKey: '',
+    timestamp: Number.POSITIVE_INFINITY,
+  };
 }
 
 function resolveStorage(explicit?: StorageLike | null): StorageLike | null {
@@ -119,19 +142,56 @@ function resolveStorage(explicit?: StorageLike | null): StorageLike | null {
   return null;
 }
 
-function isValidEntry(value: unknown): value is LeaderboardEntry {
+function isValidEntryForSeed(value: unknown, expectedSeedKey: string): value is LeaderboardEntry {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
+  const initials = v['initials'];
+  const score = v['score'];
+  const fullBreach = v['fullBreach'];
+  const roundsCleared = v['roundsCleared'];
+  const grazes = v['grazes'];
+  const totalTimeS = v['totalTimeS'];
+  const seedKey = v['seedKey'];
+  const timestamp = v['timestamp'];
+
   return (
-    typeof v['initials'] === 'string' &&
-    typeof v['score'] === 'number' &&
-    Number.isFinite(v['score']) &&
-    typeof v['fullBreach'] === 'boolean' &&
-    typeof v['roundsCleared'] === 'number' &&
-    typeof v['grazes'] === 'number' &&
-    typeof v['totalTimeS'] === 'number' &&
-    typeof v['seedKey'] === 'string' &&
-    typeof v['timestamp'] === 'number'
+    typeof seedKey === 'string' &&
+    seedKey === expectedSeedKey &&
+    typeof initials === 'string' &&
+    INITIALS_RE.test(initials) &&
+    typeof score === 'number' &&
+    Number.isFinite(score) &&
+    score >= 0 &&
+    score <= MAX_SHARED_SCORE &&
+    typeof fullBreach === 'boolean' &&
+    typeof roundsCleared === 'number' &&
+    Number.isInteger(roundsCleared) &&
+    roundsCleared >= 0 &&
+    roundsCleared <= TOTAL_ROUNDS &&
+    (!fullBreach || roundsCleared === TOTAL_ROUNDS) &&
+    typeof grazes === 'number' &&
+    Number.isInteger(grazes) &&
+    grazes >= 0 &&
+    grazes <= MAX_SHARED_GRAZES &&
+    typeof totalTimeS === 'number' &&
+    Number.isFinite(totalTimeS) &&
+    totalTimeS >= 0 &&
+    typeof timestamp === 'number' &&
+    Number.isFinite(timestamp) &&
+    timestamp >= 0
+  );
+}
+
+function isSameEntry(a: LeaderboardEntry, b: LeaderboardEntry): boolean {
+  return (
+    a.initials === b.initials &&
+    a.score === b.score &&
+    a.fullBreach === b.fullBreach &&
+    a.roundsCleared === b.roundsCleared &&
+    a.grazes === b.grazes &&
+    a.totalTimeS === b.totalTimeS &&
+    a.seedKey === b.seedKey &&
+    a.timestamp === b.timestamp
   );
 }
 
@@ -144,11 +204,14 @@ export function loadLeaderboard(seedKey: string, storage?: StorageLike | null): 
     if (!raw) return seedDefaultBoard(seedKey);
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return seedDefaultBoard(seedKey);
-    const valid = parsed.filter(isValidEntry);
+    const valid = parsed.filter((item): item is LeaderboardEntry => isValidEntryForSeed(item, seedKey));
     if (valid.length === 0) return seedDefaultBoard(seedKey);
     if (valid.length < LEADERBOARD_LIMIT) {
-      const merged = [...valid, ...seedDefaultBoard(seedKey)].slice(0, LEADERBOARD_LIMIT * 2);
-      return sortLeaderboard(merged);
+      const vacant = LEADERBOARD_LIMIT - valid.length;
+      const absentDemoRows = seedDefaultBoard(seedKey).filter(
+        (demo) => !valid.some((existing) => isSameEntry(existing, demo)),
+      );
+      return sortLeaderboard([...valid, ...absentDemoRows.slice(0, vacant)]);
     }
     return sortLeaderboard(valid);
   } catch {
@@ -160,22 +223,24 @@ export function saveLeaderboard(
   seedKey: string,
   board: readonly LeaderboardEntry[],
   storage?: StorageLike | null,
-): void {
+): boolean {
   const store = resolveStorage(storage);
-  if (!store) return;
+  if (!store) return false;
   try {
     store.setItem(`${STORAGE_PREFIX}${seedKey}`, JSON.stringify(sortLeaderboard(board)));
+    return true;
   } catch {
-    // Ignore quota or private-browsing storage errors.
+    return false;
   }
 }
 
-export function qualifiesForTop5(score: number, board: readonly LeaderboardEntry[]): boolean {
-  if (score <= 0) return false;
-  const sorted = sortLeaderboard(board);
-  if (sorted.length < LEADERBOARD_LIMIT) return true;
-  const fifth = sorted[LEADERBOARD_LIMIT - 1];
-  return fifth === undefined ? true : score > fifth.score;
+export function qualifiesForTop5(
+  candidate: LeaderboardEntry | number,
+  board: readonly LeaderboardEntry[],
+): boolean {
+  const entry = toCandidateEntry(candidate);
+  if (entry.score <= 0) return false;
+  return computeProjectedRank(entry, board) <= LEADERBOARD_LIMIT;
 }
 
 export function insertLeaderboardEntry(
@@ -185,35 +250,47 @@ export function insertLeaderboardEntry(
   return sortLeaderboard([...board, entry]);
 }
 
-export function computeProjectedRank(score: number, board: readonly LeaderboardEntry[]): number {
+export function computeProjectedRank(
+  candidate: LeaderboardEntry | number,
+  board: readonly LeaderboardEntry[],
+): number {
+  const entry = toCandidateEntry(candidate);
   const sorted = sortLeaderboard(board);
   for (let i = 0; i < sorted.length; i++) {
-    if (score > sorted[i]!.score) return i + 1;
+    if (compareLeaderboardEntries(entry, sorted[i]!) < 0) return i + 1;
   }
   return sorted.length + 1;
 }
 
-export function computeRankDeltaText(score: number, board: readonly LeaderboardEntry[]): string {
+export function computeRankDeltaText(
+  candidate: LeaderboardEntry | number,
+  board: readonly LeaderboardEntry[],
+): string {
+  const entry = toCandidateEntry(candidate);
   const sorted = sortLeaderboard(board);
   const first = sorted[0];
-  if (!first || score > first.score) {
+  if (!first || entry.score > first.score) {
     return 'NEW #1 BOOTH RECORD!';
   }
 
+  const projectedRank = computeProjectedRank(entry, sorted);
   for (let i = 0; i < sorted.length; i++) {
-    const entry = sorted[i]!;
-    if (score === entry.score) {
-      return `TIED FOR #${i + 1} BOOTH RECORD!`;
+    const existing = sorted[i]!;
+    if (entry.score === existing.score) {
+      if (typeof candidate === 'number' || projectedRank <= i + 1) {
+        return `TIED FOR #${i + 1} BOOTH RECORD!`;
+      }
+      return `TIED #${i + 1} SCORE — LOST TIEBREAK`;
     }
-    if (score > entry.score) {
+    if (entry.score > existing.score) {
       const above = sorted[i - 1]!;
-      const diff = Math.max(1, Math.round(above.score - score));
+      const diff = Math.max(1, Math.round(above.score - entry.score));
       return `Only ${diff.toLocaleString('en-US')} pts behind #${i}!`;
     }
   }
 
   const lowest = sorted[sorted.length - 1]!;
-  const diff = Math.max(1, Math.round(lowest.score - score));
+  const diff = Math.max(1, Math.round(lowest.score - entry.score));
   return `Only ${diff.toLocaleString('en-US')} pts behind #${sorted.length}!`;
 }
 

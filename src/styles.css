@@ -64,15 +64,15 @@ body {
 
 /* 10-Foot Booth Top HUD (>= 12% viewport height, >= 48px timer/score) */
 .hud-topbar {
-  height: 13vh;
-  min-height: 98px;
-  padding: 8px 24px;
+  height: 12vh;
+  min-height: 100px;
+  padding: 6px 24px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 20px;
   background-color: rgba(7, 11, 20, 0.96);
-  border-bottom: 2px solid var(--mb-grid);
+  border-bottom: 1px solid var(--mb-grid);
 }
 
 .hud-left {
@@ -137,12 +137,23 @@ body {
 }
 
 .hud-mute-btn kbd,
+.hud-key-hint kbd,
 .proof-retry-btn kbd {
   padding: 1px 5px;
   border: 1px solid rgba(248, 250, 252, 0.35);
   font-family: var(--mb-mono);
   font-size: 11px;
   line-height: 1.2;
+}
+
+.hud-key-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mb-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.78);
 }
 
 .hud-mute-btn:focus-visible,
@@ -301,30 +312,43 @@ body {
   animation: combo-pop 260ms ease-out;
 }
 
-/* 10-Foot Round Banner */
+/* Reserved HUD banner strip strictly above the canvas (never overlaps playable lanes) */
+.hud-banner-slot {
+  height: clamp(38px, 4.2vh, 44px);
+  min-height: 38px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--mb-floor);
+  border-bottom: 2px solid var(--mb-grid);
+}
+
 .hud-banner {
-  position: absolute;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 12;
-  padding: 10px 32px;
-  max-width: calc(100% - 48px);
+  max-width: 100%;
+  padding: 2px 18px;
   text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--mb-mono);
-  font-size: clamp(18px, 2.2vw, 28px);
+  font-size: clamp(16px, 1.8vw, 22px);
   font-weight: 900;
   letter-spacing: 0.04em;
-  color: var(--mb-white);
-  background-color: rgba(7, 11, 20, 0.92);
-  border: 2px solid var(--mb-cyan);
-  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
-  pointer-events: none;
+  color: var(--mb-cyan);
+  border-left: 3px solid var(--mb-cyan);
+  border-right: 3px solid var(--mb-cyan);
 }
 
 .hud-banner[data-accent='gold'] {
   border-color: var(--mb-gold);
   color: var(--mb-gold);
+}
+
+.hud-banner[data-accent='muted'] {
+  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--mb-white);
+  font-size: clamp(15px, 1.5vw, 20px);
 }
 
 /* Attract Mode Overlay */
@@ -415,6 +439,24 @@ body {
 .lb-score {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.attract-cta-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.attract-controls-hint {
+  padding: 5px 16px;
+  background-color: rgba(7, 11, 20, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  font-family: var(--mb-mono);
+  font-size: clamp(13px, 1.3vw, 17px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--mb-white);
 }
 
 .attract-prompt {
@@ -562,6 +604,10 @@ body {
   color: var(--mb-gold);
 }
 
+.proof-saved-note[data-warning='true'] {
+  color: var(--mb-crimson);
+}
+
 .proof-story-box {
   display: flex;
   flex-direction: column;
@@ -650,7 +696,8 @@ body {
 
 .proof-qr-canvas {
   display: block;
-  width: min(192px, 100%);
+  width: auto;
+  max-width: 100%;
   height: auto;
   image-rendering: pixelated;
 }

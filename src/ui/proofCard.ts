@@ -1,19 +1,20 @@
 import { TOTAL_ROUNDS, type EngineSnapshot } from '../engine/types';
 import {
   buildResultShareUrl,
+  cleanInitialsInput,
   computeProjectedRank,
   computeRankDeltaText,
   formatRunStoryGrid,
   insertLeaderboardEntry,
+  parseExactInitials,
   qualifiesForTop5,
   resolveShareBaseUrl,
-  sanitizeInitials,
   saveLeaderboard,
   summarizeRunHistory,
   type LeaderboardEntry,
   type SharedResult,
 } from './leaderboard';
-import { drawQrToCanvas } from './qr';
+import { DEFAULT_QR_TARGET_PX, drawQrToCanvas } from './qr';
 
 export interface ProofCardCallbacks {
   onRetry: () => void;
@@ -65,7 +66,7 @@ export class ProofCardOverlay {
           <div class="proof-stats"></div>
 
           <div class="proof-initials" hidden>
-            <label class="proof-initials-label" for="proof-initials-input">TOP 5 INITIALS</label>
+            <label class="proof-initials-label" for="proof-initials-input">TOP 5 INITIALS (3 CHARACTERS)</label>
             <div class="proof-initials-row">
               <input
                 id="proof-initials-input"
@@ -127,9 +128,13 @@ export class ProofCardOverlay {
     this.boardList = this.backdrop.querySelector('.proof-board-list')!;
 
     this.initialsInput.addEventListener('input', () => {
-      const upper = this.initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+      const upper = cleanInitialsInput(this.initialsInput.value);
       if (this.initialsInput.value !== upper) {
         this.initialsInput.value = upper;
+      }
+      if (!this.entrySaved && this.savedNote.dataset.warning === 'true' && upper.length === 3) {
+        this.savedNote.hidden = true;
+        this.savedNote.dataset.warning = 'false';
       }
     });
 
@@ -138,6 +143,7 @@ export class ProofCardOverlay {
         event.preventDefault();
         this.commitInitials();
       } else if (event.key === 'Escape') {
+        event.preventDefault();
         this.initialsInput.blur();
       }
     });
@@ -217,9 +223,9 @@ export class ProofCardOverlay {
     this.backdrop.dataset.outcome = fullBreach ? 'breach' : 'caught';
     this.outcomeTag.textContent = fullBreach
       ? 'FULL BREACH x2'
-      : `CAUGHT IN ROUND ${snapshot.round}`;
+      : (snapshot.bannerText ?? `CAUGHT IN ROUND ${snapshot.round}`);
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
-    this.deltaEl.textContent = computeRankDeltaText(this.currentEntry.score, this.baseBoard);
+    this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, this.baseBoard);
     this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${grazes} GRAZES  |  ${totalTimeS.toFixed(1)}s  |  SEED ${snapshot.seedKey}`;
 
     this.storyText = formatRunStoryGrid(
@@ -233,16 +239,17 @@ export class ProofCardOverlay {
     this.copyBtn.textContent = 'COPY';
     this.copyBtn.dataset.copied = 'false';
 
-    const qualified = qualifiesForTop5(this.currentEntry.score, this.baseBoard);
+    const qualified = qualifiesForTop5(this.currentEntry, this.baseBoard);
     this.initialsSection.hidden = !qualified;
     this.savedNote.hidden = true;
+    this.savedNote.dataset.warning = 'false';
     this.saveInitialsBtn.disabled = false;
     this.initialsInput.disabled = false;
     this.initialsInput.value = '';
     if (qualified) {
-      const rank = computeProjectedRank(this.currentEntry.score, this.baseBoard);
+      const rank = computeProjectedRank(this.currentEntry, this.baseBoard);
       const label = this.initialsSection.querySelector('.proof-initials-label');
-      if (label) label.textContent = `RANK #${rank} — ENTER 3-LETTER INITIALS`;
+      if (label) label.textContent = `RANK #${rank} — 3 CHARACTERS (A–Z, 0–9)`;
     }
 
     const configuredBase = (import.meta as { env?: Record<string, string | undefined> }).env
@@ -251,13 +258,13 @@ export class ProofCardOverlay {
       typeof window !== 'undefined'
         ? resolveShareBaseUrl(window.location.href, configuredBase)
         : resolveShareBaseUrl('https://mirror-breach.app/', configuredBase);
+    this.qrCanvas.hidden = true;
     if (!shareBase) {
-      this.qrCanvas.hidden = true;
       this.qrMeta.textContent = 'SET SHARE URL TO ENABLE QR';
     } else {
       const shareUrl = buildResultShareUrl(shareBase, this.currentEntry);
       try {
-        drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4);
+        drawQrToCanvas(this.qrCanvas, shareUrl, '#070B14', '#F8FAFC', 4, DEFAULT_QR_TARGET_PX);
         this.qrCanvas.hidden = false;
         this.qrMeta.textContent = `SCAN  •  ${snapshot.seedKey}`;
       } catch {
@@ -284,14 +291,23 @@ export class ProofCardOverlay {
 
   private commitInitials(): void {
     if (!this.currentEntry || this.entrySaved) return;
-    const initials = sanitizeInitials(this.initialsInput.value);
+    const initials = parseExactInitials(this.initialsInput.value);
+    if (!initials) {
+      this.initialsInput.value = cleanInitialsInput(this.initialsInput.value);
+      this.savedNote.textContent = 'Enter 3 characters (A-Z, 0-9).';
+      this.savedNote.dataset.warning = 'true';
+      this.savedNote.hidden = false;
+      this.initialsInput.focus();
+      return;
+    }
+
+    // Keep the exact preview timestamp so tie-break placement matches the projected rank.
     const savedEntry: LeaderboardEntry = {
       ...this.currentEntry,
       initials,
-      timestamp: Date.now(),
     };
     const nextBoard = insertLeaderboardEntry(this.baseBoard, savedEntry);
-    saveLeaderboard(savedEntry.seedKey, nextBoard);
+    const persisted = saveLeaderboard(savedEntry.seedKey, nextBoard);
     this.activeBoard = nextBoard;
     this.entrySaved = true;
 
@@ -299,7 +315,13 @@ export class ProofCardOverlay {
     this.initialsInput.disabled = true;
     this.initialsInput.blur();
     this.saveInitialsBtn.disabled = true;
-    this.savedNote.textContent = `SAVED ${initials} TO ${savedEntry.seedKey}`;
+    if (persisted) {
+      this.savedNote.textContent = `SAVED ${initials} TO ${savedEntry.seedKey}`;
+      this.savedNote.dataset.warning = 'false';
+    } else {
+      this.savedNote.textContent = `${initials} — Session only.`;
+      this.savedNote.dataset.warning = 'true';
+    }
     this.savedNote.hidden = false;
 
     this.renderBoard(nextBoard, savedEntry.timestamp);
