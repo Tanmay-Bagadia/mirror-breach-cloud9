@@ -428,6 +428,17 @@ describe('SoundEngine safety & event synthesis', () => {
     expect(fake.noiseStarts.length).toBeGreaterThan(0);
   });
 
+  it('adds a crisp high reset chime to shard pickup', () => {
+    const fake = makeFakeAudioContext();
+    const engine = new SoundEngine({ createContext: () => fake.ctx, random: () => 0.5 });
+    engine.unlock();
+
+    engine.consumeEvents([{ type: 'shard_pickup', pos: { x: 200, y: 200 }, combo: 2, points: 600 }]);
+
+    expect(fake.oscillators).toHaveLength(4);
+    expect(fake.oscillators[3]?.freqCalls[0]?.value).toBeGreaterThan(1000);
+  });
+
   it('caps rapid detonation ticks at 12 voices/sec and plays all palette events cleanly', () => {
     const fake = makeFakeAudioContext();
     const engine = new SoundEngine({

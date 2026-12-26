@@ -5,6 +5,7 @@ import { computeAttractInput, MirrorBreachSimulation } from '../src/engine/simul
 import {
   CLOSE_CALL_MIN_PROGRESS,
   CLOSE_CALL_POINTS,
+  COMBO_DECAY_S,
   CONE_RANGE_PX,
   DASH_COOLDOWN_S,
   DASH_DURATION_S,
@@ -620,6 +621,26 @@ function escapeRadiallyOut(sim: MirrorBreachSimulation): { snap: EngineSnapshot;
 }
 
 describe('phase dash, lock-on grace window, close call, and risk shards', () => {
+  it('resets dash cooldown and combo decay on shard pickup while preserving shard scoring', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    sim['activeGhosts'] = [];
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    sim['playerPos'] = sim.getSnapshot().arena.spawn;
+    sim['collectibles'][1]!.pos = sim['playerPos'];
+    sim['comboMult'] = 3;
+    sim['dashCooldownRemainingS'] = 1;
+    sim['nextComboDecayS'] = sim['totalTimeElapsedS'] + 0.1;
+
+    const snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    const shardEvent = snap.events.find((event) => event.type === 'shard_pickup');
+
+    expect(snap.dashCooldownRemainingS).toBe(0);
+    expect(sim['nextComboDecayS']).toBeCloseTo(snap.totalTimeElapsedS + COMBO_DECAY_S);
+    expect(snap.bankedScore).toBe(SHARD_PICKUP_POINTS * 3);
+    expect(snap.comboMult).toBe(4);
+    expect(shardEvent).toMatchObject({ type: 'shard_pickup', pos: snap.playerPos, points: SHARD_PICKUP_POINTS * 3 });
+  });
+
   it('dashes for ~120ms at 2.4x speed, enforces 2.5s cooldown, and exposes snapshot progress', () => {
     const sim = new MirrorBreachSimulation('2026-12-18-01');
     const start = sim.getSnapshot();

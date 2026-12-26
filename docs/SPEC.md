@@ -28,7 +28,7 @@
    - Round 3: Spawn Top-Right `(1170, 140)` → Exit Bottom-Left `(110, 620)`
    - Round 4: Spawn Bottom-Right `(1170, 620)` → Exit Top-Left `(110, 140)`
 3. **1.2s Ghost Warm-Up:** At the start of Rounds 2–4, past-self drones materialize as harmless hollow wireframes for `1.2s` before their crimson laser cones snap live.
-4. **Anti-Boring Round 1:** Even in Round 1, include **1 deterministic central sweeping laser turret** (seeded by hourly Mulberry32 PRNG) + **2 optional high-risk Gold Multiplier Shards (`+x1` each)** placed in interior pockets.
+4. **Anti-Boring Round 1:** Even in Round 1, include **1 deterministic central sweeping laser turret** (seeded by hourly Mulberry32 PRNG) + **2 optional high-risk Gold Multiplier Shards (`+x1` each)** placed in interior pockets. Each shard awards `300 × combo`, increases the combo, resets dash cooldown and its decay timer, and emits a matte-gold ring, `+pts · DASH` pill, and procedural reset chime.
 5. **Anti-Cheese Rules (Kills Wall-Hugging & Stalling):**
    - **Speed Multiplier:** Clearing a round banks `RoundScore = BaseCorePoints × ComboMult × (1 + 0.15 × SecondsRemaining)`.
    - **Inner-60% Core Spawns:** Mandatory Data Core always spawns inside the central `60%` bounding box, forcing routes through contested center lanes.

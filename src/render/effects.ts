@@ -701,6 +701,61 @@ export class ParticlePool {
   }
 }
 
+interface ExpandingRing {
+  active: boolean;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+export class ExpandingRingPool {
+  private readonly pool: ExpandingRing[];
+  private cursor = 0;
+
+  constructor(private readonly capacity: number = 6) {
+    this.pool = Array.from({ length: capacity }, () => ({ active: false, x: 0, y: 0, life: 0, maxLife: 1 }));
+  }
+
+  clear(): void {
+    for (const ring of this.pool) ring.active = false;
+  }
+
+  spawn(x: number, y: number): void {
+    const ring = this.pool[this.cursor]!;
+    this.cursor = (this.cursor + 1) % this.capacity;
+    ring.active = true;
+    ring.x = x;
+    ring.y = y;
+    ring.life = 0.42;
+    ring.maxLife = ring.life;
+  }
+
+  step(dtS: number): void {
+    const dt = Math.max(0, Math.min(0.05, dtS));
+    for (const ring of this.pool) {
+      if (!ring.active) continue;
+      ring.life -= dt;
+      if (ring.life <= 0) ring.active = false;
+    }
+  }
+
+  draw(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    for (const ring of this.pool) {
+      if (!ring.active) continue;
+      const progress = 1 - ring.life / ring.maxLife;
+      ctx.globalAlpha = 1 - progress;
+      ctx.strokeStyle = '#F0B429';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, 12 + progress * 40, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
 interface FloatingPopup {
   active: boolean;
   x: number;

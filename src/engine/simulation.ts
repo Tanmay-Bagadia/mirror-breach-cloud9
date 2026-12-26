@@ -814,7 +814,8 @@ export class MirrorBreachSimulation {
         this.roundBonusScore += points;
         this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
         this.roundShards += 1;
-        this.emitComboEvent({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult, points });
+        this.dashCooldownRemainingS = 0;
+        this.emitComboEvent({ type: 'shard_pickup', pos: this.playerPos, combo: this.comboMult, points });
       }
     }
   }

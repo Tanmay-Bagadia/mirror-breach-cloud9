@@ -574,6 +574,7 @@ export class SoundEngine {
     this.spawnTone('sine', base, base * 1.122, now, 0.006, 0.16, 0.22, this.inputNode);
     this.spawnTone('triangle', base * 2, base * 2.245, now, 0.005, 0.12, 0.1, this.inputNode);
     this.spawnTone('sine', base * 1.5, base * 2.0, now + 0.025, 0.004, 0.14, 0.11, this.inputNode);
+    this.spawnTone('triangle', 1174.66, 1567.98, now, 0.002, 0.09, 0.12, this.inputNode);
   }
 
   /** Crisp bandpass noise sweep + sub drop for Phase Dash. */

@@ -20,6 +20,7 @@ import {
   AfterimagePool,
   DampedSpring,
   FEEDBACK_TIERS,
+  ExpandingRingPool,
   FloatingPopupPool,
   formatRoundTimer,
   GHOST_PILL_FONT_PX,
@@ -66,6 +67,7 @@ export class CanvasRenderer {
   private readonly ribbon = new MotionRibbon();
   private readonly afterimages = new AfterimagePool(12);
   private readonly particles = new ParticlePool(160);
+  private readonly shardDashRings = new ExpandingRingPool();
   private readonly popups = new FloatingPopupPool(12);
   private readonly traumaCamera = new TraumaCamera(1.6, 12, 8, 0.014, 1.0);
   private readonly playerSquash = new SquashStretchTween();
@@ -129,6 +131,7 @@ export class CanvasRenderer {
     this.ribbon.clear();
     this.afterimages.clear();
     this.particles.clear();
+    this.shardDashRings.clear();
     this.popups.clear();
     this.traumaCamera.reset();
     this.playerSquash.reset();
@@ -191,6 +194,7 @@ export class CanvasRenderer {
 
     // Strictly decay camera shake, hit-stop flash, squash-stretch, afterimages, particles & popups on real wall-clock dt
     this.particles.step(dt);
+    this.shardDashRings.step(dt);
     this.popups.step(dt);
     this.afterimages.step(dt);
     const cam = this.traumaCamera.step(dt);
@@ -335,6 +339,7 @@ export class CanvasRenderer {
     }
 
     // 10. Crisp geometric ink-cased particles
+    this.shardDashRings.draw(ctx);
     this.particles.draw(ctx);
 
     // 11. Ghost label pills (clamped, disjoint, Swiss Brutalist style)
@@ -423,10 +428,11 @@ export class CanvasRenderer {
           break;
         case 'shard_pickup':
           this.particles.spawnBurst(ev.pos.x, ev.pos.y, 14, PALETTE.gold, 240, 0.46);
+          this.shardDashRings.spawn(ev.pos.x, ev.pos.y);
           this.popups.spawn(
             ev.pos.x,
             ev.pos.y - 26,
-            `SHARD +${ev.points ?? 300}`,
+            `+${ev.points ?? 300} · DASH`,
             PALETTE.gold,
             0.78,
             PALETTE.ink,
