@@ -41,7 +41,8 @@
 - **Forgiving Hitboxes & Near-Miss Graze:**
   - Player collision hurtbox = `75%` of visual diamond radius (`25%` inset).
   - Lethal laser sight-cone = `70%` of visual beam angular width (`42°` lethal core inside `60°` visual cone).
-  - Passing inside the outer `18°` visual fringe (or within `12px` of cone edge without touching the lethal core) triggers **`GRAZE +x1`** (gold particle burst + rising chime, `0.45s` cooldown per ghost).
+  - Moving faster than `40px/s` inside the outer `18°` visual fringe (or within `12px` of the cone edge outside the lethal core) triggers **`GRAZE +x1`**. Each turret or ghost requires a fringe exit and `0.45s` cooldown before paying again.
+  - Combo loses one level every `2.5s` of active play down to `x1`. Grazes (including Phase Graze), shards, shatters and Core pickups refresh the interval even at `x8`; hit-stop and rewind pause it.
 - **2D Ray-Cast Visibility Polygon (Zero Wall Clipping):**
   - Every ghost's `60°` laser cone MUST be clipped against all rectangular cover pillars using a 2D ray-vs-segment visibility polygon (casting rays to cone boundaries + pillar corners `±0.0001 rad` inside the cone). Lasers NEVER bleed through cover pillars.
 - **Quantized 30Hz Ghost Storage:**

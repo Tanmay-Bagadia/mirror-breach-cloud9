@@ -27,6 +27,8 @@ export const LETHAL_CONE_DEG = 42; // 70% of 60°
 export const CONE_RANGE_PX = 340;
 export const GRAZE_MARGIN_PX = 12;
 export const GRAZE_COOLDOWN_S = 0.45;
+export const GRAZE_MIN_SPEED_PX_S = 40;
+export const COMBO_DECAY_S = 2.5;
 export const BASE_CORE_POINTS = 1000;
 export const SHARD_BONUS_POINTS = 250;
 export const SHARD_PICKUP_POINTS = 300;
@@ -123,6 +125,7 @@ export type SimulationEvent =
   | { type: 'graze'; sourceId: string; pos: Vec2; combo: number }
   | { type: 'dash_start'; pos: Vec2; dir: Vec2 }
   | { type: 'phase_graze'; sourceId: string; pos: Vec2; points: number; combo: number }
+  | { type: 'shatter'; sourceId: string; pos: Vec2; points: number; combo: number }
   | { type: 'close_call'; pos: Vec2; points: number; combo: number }
   | { type: 'round_clear'; round: RoundNumber; bankedPoints: number; secondsLeft: number }
   | { type: 'rewind_start'; round: RoundNumber }

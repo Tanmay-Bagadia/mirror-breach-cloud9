@@ -7,6 +7,7 @@ import {
   CLOSE_CALL_COOLDOWN_S,
   CLOSE_CALL_MIN_PROGRESS,
   CLOSE_CALL_POINTS,
+  COMBO_DECAY_S,
   CONE_RANGE_PX,
   DASH_COOLDOWN_S,
   DASH_DURATION_S,
@@ -15,6 +16,7 @@ import {
   FIXED_DT,
   GHOST_WARMUP_S,
   GRAZE_COOLDOWN_S,
+  GRAZE_MIN_SPEED_PX_S,
   HITSTOP_S,
   LOCK_ON_DURATION_S,
   MAX_COMBO_MULT,
@@ -320,6 +322,8 @@ export class MirrorBreachSimulation {
 
   private bankedScore = 0;
   private comboMult = 1;
+  private nextComboDecayS = COMBO_DECAY_S;
+  private readonly grazedFringes = new Set<string>();
   private roundGrazes = 0;
   private roundShards = 0;
   private roundBonusScore = 0;
@@ -462,6 +466,7 @@ export class MirrorBreachSimulation {
     this.accumulator = 0;
     this.bankedScore = 0;
     this.comboMult = 1;
+    this.nextComboDecayS = COMBO_DECAY_S;
     this.totalUncollectedShards = 0;
     this.ghostTracks = this.isAttract ? [recordDemoGhost(this.seedKey, this.attractFailures)] : [];
     this.history = [];
@@ -490,6 +495,7 @@ export class MirrorBreachSimulation {
     this.roundTimeRemainingS = ROUND_DURATION_S;
     this.roundTickIndex = 0;
     this.roundGrazes = 0;
+    this.grazedFringes.clear();
     this.roundShards = 0;
     this.roundBonusScore = 0;
     this.dashRemainingS = 0;
@@ -716,6 +722,11 @@ export class MirrorBreachSimulation {
       return;
     }
 
+    if (this.comboMult > 1 && this.totalTimeElapsedS + EPS >= this.nextComboDecayS) {
+      this.comboMult--;
+      this.nextComboDecayS += COMBO_DECAY_S;
+    }
+
     if (dashingThisTick) {
       this.dashRemainingS = Math.max(0, this.dashRemainingS - FIXED_DT);
     }
@@ -773,6 +784,11 @@ export class MirrorBreachSimulation {
     }
   }
 
+  private emitComboEvent(event: Extract<SimulationEvent, { type: 'core_pickup' | 'shard_pickup' | 'graze' | 'phase_graze' | 'shatter' }>): void {
+    this.nextComboDecayS = this.totalTimeElapsedS + COMBO_DECAY_S;
+    this.events.push(event);
+  }
+
   private collectItems(): void {
     for (const item of this.collectibles) {
       if (item.collected) continue;
@@ -791,14 +807,14 @@ export class MirrorBreachSimulation {
             this.roundElapsedS,
           );
         }
-        this.events.push({ type: 'core_pickup', pos: item.pos, combo: this.comboMult });
+        this.emitComboEvent({ type: 'core_pickup', pos: item.pos, combo: this.comboMult });
       } else {
         const points = SHARD_PICKUP_POINTS * this.comboMult;
         this.bankedScore += points;
         this.roundBonusScore += points;
         this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
         this.roundShards += 1;
-        this.events.push({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult, points });
+        this.emitComboEvent({ type: 'shard_pickup', pos: item.pos, combo: this.comboMult, points });
       }
     }
   }
@@ -838,65 +854,29 @@ export class MirrorBreachSimulation {
   }
 
   private checkConeHazards(dashingThisTick: boolean): boolean {
-    if (dashingThisTick) {
-      this.lockOnTimerS = 0;
-      if (!this.phaseGrazeAwardedThisDash) {
-        for (const ghost of this.activeGhosts) {
-          if (ghost.isWarmingUp) continue;
-          const hit = classifyConeHit(
-            ghost.pos,
-            ghost.angleDeg,
-            CONE_RANGE_PX,
-            this.playerPos,
-            this.arena.pillars,
-          );
-          if (hit !== 'none') {
-            const points = PHASE_GRAZE_POINTS * this.comboMult;
-            this.bankedScore += points;
-            this.roundBonusScore += points;
-            this.phaseGrazeAwardedThisDash = true;
-            this.events.push({
-              type: 'phase_graze',
-              sourceId: ghost.id,
-              pos: this.playerPos,
-              points,
-              combo: this.comboMult,
-            });
-            break;
-          }
-        }
+    let inLethalCone = false;
+    const grazeSources: (MutableTurret | MutableGhost)[] = [];
+    for (const source of [this.turret, ...this.activeGhosts]) {
+      if ('isWarmingUp' in source && source.isWarmingUp) continue;
+      const hit = classifyConeHit(source.pos, source.angleDeg, CONE_RANGE_PX, this.playerPos, this.arena.pillars);
+      if (hit !== 'graze') this.grazedFringes.delete(source.id);
+      if (dashingThisTick && source !== this.turret && hit !== 'none' && !this.phaseGrazeAwardedThisDash) {
+        const points = PHASE_GRAZE_POINTS * this.comboMult;
+        this.bankedScore += points;
+        this.roundBonusScore += points;
+        this.phaseGrazeAwardedThisDash = true;
+        this.emitComboEvent({ type: 'phase_graze', sourceId: source.id, pos: this.playerPos, points, combo: this.comboMult });
       }
-      return false;
-    }
-
-    const turretHit = classifyConeHit(
-      this.turret.pos,
-      this.turret.angleDeg,
-      CONE_RANGE_PX,
-      this.playerPos,
-      this.arena.pillars,
-    );
-    let inLethalCone = turretHit === 'lethal';
-
-    const grazeSources: { id: string; ref: { grazeCooldownS: number } }[] = [];
-    if (turretHit === 'graze') {
-      grazeSources.push({ id: this.turret.id, ref: this.turret });
-    }
-
-    for (const ghost of this.activeGhosts) {
-      if (ghost.isWarmingUp) continue;
-      const hit = classifyConeHit(
-        ghost.pos,
-        ghost.angleDeg,
-        CONE_RANGE_PX,
-        this.playerPos,
-        this.arena.pillars,
-      );
       if (hit === 'lethal') {
         inLethalCone = true;
       } else if (hit === 'graze') {
-        grazeSources.push({ id: ghost.id, ref: ghost });
+        grazeSources.push(source);
       }
+    }
+
+    if (dashingThisTick) {
+      this.lockOnTimerS = 0;
+      return false;
     }
 
     if (inLethalCone) {
@@ -923,12 +903,14 @@ export class MirrorBreachSimulation {
       this.lockOnTimerS = 0;
     }
 
+    if (this.distanceTo(this.prevPlayerPos) <= GRAZE_MIN_SPEED_PX_S * FIXED_DT + EPS) return false;
     for (const src of grazeSources) {
-      if (src.ref.grazeCooldownS <= 0) {
-        src.ref.grazeCooldownS = GRAZE_COOLDOWN_S;
+      if (src.grazeCooldownS <= EPS && !this.grazedFringes.has(src.id)) {
+        this.grazedFringes.add(src.id);
+        src.grazeCooldownS = GRAZE_COOLDOWN_S;
         this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
         this.roundGrazes += 1;
-        this.events.push({
+        this.emitComboEvent({
           type: 'graze',
           sourceId: src.id,
           pos: this.playerPos,

@@ -64,6 +64,77 @@ function advanceThroughRewind(sim: MirrorBreachSimulation): {
   return { snap, sawHitstop, sawRewind, rewindSamples };
 }
 
+function fringeRun() {
+  const sim = new MirrorBreachSimulation('2026-12-18-01');
+  const turret = sim['turret'];
+  turret.pos = { x: 20, y: 140 };
+  turret.sweepAmpDeg = 0;
+  turret.sweepCenterDeg = 25;
+  const step = (moveX = 0) => sim.stepFrame(FIXED_DT, { moveX, moveY: 0 });
+  return { sim, turret, step };
+}
+
+describe('combo activity', () => {
+  it('stays at x1 for an entire motionless 15s round in the fringe', () => {
+    const { sim, step } = fringeRun();
+    for (let tick = 0; tick < ROUND_DURATION_S / FIXED_DT; tick++) {
+      expect(step().comboMult).toBe(1);
+    }
+    expect(sim.getSnapshot().history[0]).toMatchObject({ cleared: false, grazes: 0 });
+  });
+
+  it('requires actual speed above 40px/s, not movement input against a wall', () => {
+    const { sim, turret, step } = fringeRun();
+    sim['playerPos'] = { x: 20, y: 140 };
+    turret.pos = { x: 110, y: 140 };
+    turret.sweepCenterDeg = 155;
+    expect(step(-1).comboMult).toBe(1);
+    expect(step(40 / PLAYER_SPEED_PX_S).comboMult).toBe(1);
+    expect(step(41 / PLAYER_SPEED_PX_S).comboMult).toBe(2);
+  });
+
+  it('requires a fringe exit and movement to re-graze even after cooldown', () => {
+    const { turret, step } = fringeRun();
+    expect(step(1).comboMult).toBe(2);
+    for (let i = 0; i < 60; i++) expect(step(i % 2 ? 1 : -1).comboMult).toBe(2);
+    turret.sweepCenterDeg = 90;
+    step();
+    turret.sweepCenterDeg = 25;
+    expect(step().comboMult).toBe(2);
+    expect(step(1).comboMult).toBe(3);
+  });
+
+  it('decays every 2.5 active seconds, preserving the remaining interval through rewind', () => {
+    const { sim, step } = fringeRun();
+    sim['collectibles'][1]!.pos = sim.getSnapshot().playerPos;
+    expect(step(1).comboMult).toBe(3);
+    for (let i = 0; i < 239; i++) step();
+    sim['coreCollected'] = true;
+    sim['playerPos'] = sim.getSnapshot().arena.exit;
+    expect(step().phase).toBe('hitstop');
+    expect(advanceThroughRewind(sim).snap.comboMult).toBe(3);
+    sim['activeGhosts'] = [];
+    for (let i = 0; i < 59; i++) expect(step().comboMult).toBe(3);
+    expect(step().comboMult).toBe(2);
+    for (let i = 0; i < 299; i++) expect(step().comboMult).toBe(2);
+    expect(step().comboMult).toBe(1);
+  });
+
+  it.each(['core', 'shard', 'graze', 'phase_graze', 'shatter'] as const)('refreshes decay on %s at x8', (action) => {
+    const { sim, step } = fringeRun();
+    sim['comboMult'] = MAX_COMBO_MULT;
+    for (let i = 0; i < 240; i++) step();
+    if (action === 'shatter' || action === 'phase_graze') {
+      sim['emitComboEvent']({ type: action, sourceId: 'ghost-1', pos: sim.getSnapshot().playerPos, points: 0, combo: 8 });
+    } else {
+      if (action !== 'graze') sim['collectibles'].find((c) => c.kind === action)!.pos = sim.getSnapshot().playerPos;
+      expect(step(action === 'graze' ? 1 : 0).events.length).toBeGreaterThan(0);
+    }
+    for (let i = 0; i < 299; i++) expect(step().comboMult).toBe(8);
+    expect(step().comboMult).toBe(7);
+  });
+});
+
 describe('headless 120Hz simulation and state machine', () => {
   it('clamps tab-backgrounded frame dt to MAX_FRAME_DT (0.05s = 6 ticks)', () => {
     const sim = new MirrorBreachSimulation('2026-12-18-01');
