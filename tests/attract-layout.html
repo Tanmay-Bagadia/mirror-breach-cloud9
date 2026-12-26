@@ -14,10 +14,11 @@
     const errors = [];
     for (let rows = 0; rows <= 5; rows++) {
       list.innerHTML = rows === 0 ? '<li class="attract-empty">NO BREACHES YET — CLAIM #1</li>' :
-        '<li class="attract-row"><span>#1</span><span>ABC</span><span>R4</span><span>1000000</span></li>'.repeat(rows);
+        '<li class="attract-row"><span class="lb-rank">#1</span><span class="lb-initials">ABC</span><span class="lb-badge">R4</span><span class="lb-score">1,000,000</span></li>'.repeat(rows);
       if (rows) list.firstChild.classList.add('is-first');
       const rect = board.getBoundingClientRect();
       const arena = canvas.getBoundingClientRect();
+      if (rect.left < arena.right) errors.push(`${rows}: covers ${arena.right - rect.left}px of canvas`);
       if (!rect.width || !arena.width || board.scrollWidth > board.clientWidth) errors.push(`${rows}: hidden or overflowing`);
       for (const x of [110, 1170]) {
         for (const y of [140, 620]) {

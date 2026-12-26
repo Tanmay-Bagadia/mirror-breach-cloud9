@@ -222,7 +222,7 @@ export class HudOverlay {
     let banner: string | null = null;
     let accent = 'cyan';
     if (snapshot.isAttract) {
-      banner = 'YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT';
+      banner = 'PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER';
       accent = 'muted';
     } else if (
       snapshot.bannerText &&

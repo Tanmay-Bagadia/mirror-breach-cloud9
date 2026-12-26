@@ -1135,6 +1135,29 @@ body {
   }
 }
 
+@media (min-width: 781px) and (max-width: 1440px) {
+  .attract-board {
+    width: 172px;
+    margin-right: 8px;
+    padding: 8px 4px;
+  }
+
+  .attract-board-head {
+    flex-direction: column;
+    gap: 4px;
+    font-size: 15px;
+  }
+
+  .attract-row {
+    grid-template-columns: 22px 35px 22px 1fr;
+    padding-inline: 2px;
+  }
+
+  .attract-row .lb-score {
+    font-size: 14px;
+  }
+}
+
 @media (min-width: 1200px) and (max-width: 1679px) {
   .hud-topbar {
     grid-template-columns: minmax(492px, 1fr) 288px minmax(0, 1fr);

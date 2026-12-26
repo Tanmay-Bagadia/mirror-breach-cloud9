@@ -1438,7 +1438,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const note = dom.byClass.get('.attract-play-note');
       expect(note?.textContent).toBe('Playing requires a desktop or booth keyboard (WASD / arrows).');
       expect(dom.byClass.get('.attract-seed')?.textContent).toBe('2026-12-25-09');
-      expect(dom.byClass.get('.hud-banner')?.textContent).toBe('YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT');
+      expect(dom.byClass.get('.hud-banner')?.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER');
       expect(dom.byClass.get('.attract-list')?.children[0]?.children.map((cell) => cell.textContent))
         .toEqual(['#1', 'AAA', 'R0', '300']);
 
@@ -1521,6 +1521,28 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       overlay.hide();
       queued.shift()!();
       expect(confirmed).toHaveLength(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows both Check-In prompts and accepts WAS plus Space but not partial input', () => {
+    const dom = makeFakeDom();
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    try {
+      const onConfirm = vi.fn();
+      const overlay = new CheckInOverlay(document.createElement('div'), { onConfirm, onCancel: vi.fn() });
+      overlay.open('2026-12-26-15');
+      expect.soft(dom.byClass.get('.checkin-backdrop')!.innerHTML).toContain('ENTER / SPACE · A / START');
+      const input = dom.byClass.get('.checkin-input')!;
+      input.value = 'WA';
+      input.dispatch('keydown', { key: ' ', code: 'Space' });
+      expect(onConfirm).not.toHaveBeenCalled();
+      input.value = 'WAS';
+      input.dispatch('keydown', { key: ' ', code: 'Space' });
+      expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ callsign: 'WAS' }));
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1689,7 +1711,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
 
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false);
       expect(topBar.dataset.mode).toBe('attract');
-      expect(bannerEl.textContent).toBe('YOUR PAST PATHS BECOME LASER GHOSTS · CORE → EXIT');
+      expect(bannerEl.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER');
       expect(attractPrompt.textContent).toBe('PRESS SPACE OR A MOVEMENT KEY TO BREACH');
       expect(attractCta.hidden).toBe(false);
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false, true);

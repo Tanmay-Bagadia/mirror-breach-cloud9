@@ -40,7 +40,8 @@ export class CheckInOverlay {
           <span class="checkin-seed">SEED</span>
         </div>
         <label class="checkin-label" for="checkin-callsign-input">
-          3-CHAR CALLSIGN (A–Z, 0–9) · ENTER/SPACE FOR AUTO ID
+          3-CHAR CALLSIGN (A–Z, 0–9) OR LEAVE BLANK FOR AUTO ID<br>
+          ENTER / SPACE · A / START
         </label>
         <div class="checkin-row">
           <input
@@ -87,7 +88,8 @@ export class CheckInOverlay {
         this.submit();
       } else if (event.key === ' ' || event.code === 'Space') {
         event.preventDefault();
-        if (this.input.value.trim().length === 0) {
+        const length = this.input.value.trim().length;
+        if (length === 0 || length === 3) {
           this.submit();
         }
       } else if (event.key === 'Escape') {
