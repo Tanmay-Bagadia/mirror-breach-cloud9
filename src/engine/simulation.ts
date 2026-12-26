@@ -54,6 +54,10 @@ const TURRET_SWEEP_AMP_DEG = 50;
 const TURRET_SWEEP_HZ = 0.25;
 const BREACH_TURRET_SWEEP_AMP_DEG = 75;
 const BREACH_TURRET_SWEEP_HZ = 0.36;
+const SHATTER_RADIUS_PX = 32;
+const SHATTER_FRONT_ARC_DEG = 21;
+const SHATTER_POINTS = 400;
+const SHATTER_DISABLED_S = 2.5;
 const BANNER_DURATION_S = 2.5;
 const DETONATION_LEFTOVER_PTS_PER_S = 50;
 const DETONATION_TICK_INTERVAL_S = 0.25;
@@ -240,6 +244,8 @@ interface MutableGhost {
   isDashing: boolean;
   warmupRemainingS: number;
   isWarmingUp: boolean;
+  ghostDisabledRemainingS: number;
+  shatteredThisRound: boolean;
   grazeCooldownS: number;
   conePolygon: readonly Vec2[];
 }
@@ -343,6 +349,7 @@ export class MirrorBreachSimulation {
   private dashCooldownRemainingS = 0;
   private dashDir: Vec2 = { x: 1, y: 0 };
   private phaseGrazeAwardedThisDash = false;
+  private readonly dashGhostContacts = new Set<string>();
   private lockOnTimerS = 0;
   private lockOnSourceId: string | null = null;
   private readonly awardedCloseCalls = new Set<string>();
@@ -509,6 +516,7 @@ export class MirrorBreachSimulation {
     this.dashCooldownRemainingS = 0;
     this.dashDir = { x: 1, y: 0 };
     this.phaseGrazeAwardedThisDash = false;
+    this.dashGhostContacts.clear();
     this.lockOnTimerS = 0;
     this.lockOnSourceId = null;
     this.awardedCloseCalls.clear();
@@ -540,6 +548,8 @@ export class MirrorBreachSimulation {
         isDashing: sampleGhostDashState(track, 0),
         warmupRemainingS: this.ghostWarmupS,
         isWarmingUp: this.ghostWarmupS > 0,
+        ghostDisabledRemainingS: 0,
+        shatteredThisRound: false,
         grazeCooldownS: 0,
         conePolygon: computeVisibilityCone(
           sample.pos,
@@ -686,6 +696,7 @@ export class MirrorBreachSimulation {
       this.dashRemainingS = DASH_DURATION_S;
       this.dashCooldownRemainingS = DASH_COOLDOWN_S;
       this.phaseGrazeAwardedThisDash = false;
+      this.dashGhostContacts.clear();
       this.events.push({ type: 'dash_start', pos: this.playerPos, dir: this.dashDir });
     }
 
@@ -790,6 +801,8 @@ export class MirrorBreachSimulation {
       ghost.isDashing = sampleGhostDashState(track, this.roundElapsedS);
       ghost.warmupRemainingS = Math.max(0, this.ghostWarmupS - this.roundElapsedS);
       ghost.isWarmingUp = this.roundElapsedS + EPS < this.ghostWarmupS;
+      const disabledRemainingS = ghost.ghostDisabledRemainingS - FIXED_DT;
+      ghost.ghostDisabledRemainingS = disabledRemainingS > EPS ? disabledRemainingS : 0;
       ghost.grazeCooldownS = Math.max(0, ghost.grazeCooldownS - FIXED_DT);
       ghost.conePolygon = computeVisibilityCone(
         ghost.pos,
@@ -879,11 +892,69 @@ export class MirrorBreachSimulation {
     this.phase = 'hitstop';
   }
 
+  private shatterGhostOnDash(ghost: MutableGhost): boolean {
+    if (
+      ghost.isWarmingUp ||
+      ghost.ghostDisabledRemainingS > EPS ||
+      ghost.shatteredThisRound ||
+      this.dashGhostContacts.has(ghost.id)
+    ) {
+      return false;
+    }
+
+    const startX = this.prevPlayerPos.x - ghost.prevPos.x;
+    const startY = this.prevPlayerPos.y - ghost.prevPos.y;
+    const deltaX = this.playerPos.x - ghost.pos.x - startX;
+    const deltaY = this.playerPos.y - ghost.pos.y - startY;
+    const startDistanceSq = startX * startX + startY * startY;
+    let contactT = 0;
+
+    if (startDistanceSq > SHATTER_RADIUS_PX * SHATTER_RADIUS_PX) {
+      const a = deltaX * deltaX + deltaY * deltaY;
+      if (a <= EPS) return false;
+      const b = 2 * (startX * deltaX + startY * deltaY);
+      const c = startDistanceSq - SHATTER_RADIUS_PX * SHATTER_RADIUS_PX;
+      const discriminant = b * b - 4 * a * c;
+      if (discriminant < 0) return false;
+      contactT = (-b - Math.sqrt(discriminant)) / (2 * a);
+      if (contactT < 0 || contactT > 1) return false;
+    }
+
+    this.dashGhostContacts.add(ghost.id);
+    const relativeX = startX + deltaX * contactT;
+    const relativeY = startY + deltaY * contactT;
+    const relativeAngle = Math.atan2(relativeY, relativeX) - (ghost.angleDeg * Math.PI) / 180;
+    const relativeAngleDeg = Math.abs(Math.atan2(Math.sin(relativeAngle), Math.cos(relativeAngle))) * (180 / Math.PI);
+    if (relativeAngleDeg <= SHATTER_FRONT_ARC_DEG) return false;
+
+    const points = SHATTER_POINTS * this.comboMult;
+    ghost.shatteredThisRound = true;
+    ghost.ghostDisabledRemainingS = SHATTER_DISABLED_S;
+    this.dashCooldownRemainingS = 0;
+    this.bankedScore += points;
+    this.roundBonusScore += points;
+    this.comboMult = Math.min(MAX_COMBO_MULT, this.comboMult + 1);
+    this.emitComboEvent({
+      type: 'shatter',
+      sourceId: ghost.id,
+      pos: this.playerPos,
+      points,
+      combo: this.comboMult,
+    });
+    return true;
+  }
+
   private checkConeHazards(dashingThisTick: boolean): boolean {
     let inLethalCone = false;
     const grazeSources: (MutableTurret | MutableGhost)[] = [];
     for (const source of [this.turret, ...this.activeGhosts]) {
-      if ('isWarmingUp' in source && source.isWarmingUp) continue;
+      if (
+        'isWarmingUp' in source &&
+        (source.isWarmingUp || source.ghostDisabledRemainingS > EPS)
+      ) {
+        continue;
+      }
+      if (dashingThisTick && 'isWarmingUp' in source && this.shatterGhostOnDash(source)) continue;
       const hit = classifyConeHit(source.pos, source.angleDeg, CONE_RANGE_PX, this.playerPos, this.arena.pillars);
       if (hit !== 'graze') this.grazedFringes.delete(source.id);
       if (dashingThisTick && source !== this.turret && hit !== 'none' && !this.phaseGrazeAwardedThisDash) {

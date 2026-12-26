@@ -304,7 +304,13 @@ export class CanvasRenderer {
     // 4. Ray-casted laser cones in Signal Crimson with animated 45° diagonal hazard-hatch pattern
     this.drawLaserCone(ctx, snapshot.turret.pos, snapshot.turret.angleDeg, snapshot.turret.conePolygon, false);
     for (const ghost of snapshot.ghosts) {
-      this.drawLaserCone(ctx, ghost.pos, ghost.angleDeg, ghost.conePolygon, ghost.isWarmingUp);
+      this.drawLaserCone(
+        ctx,
+        ghost.pos,
+        ghost.angleDeg,
+        ghost.conePolygon,
+        ghost.isWarmingUp || ghost.ghostDisabledRemainingS > 0,
+      );
     }
 
     // 5. 2.5D Extruded charcoal vault walls & pillars (drawn above cones so roofs stay razor-sharp)
@@ -468,6 +474,13 @@ export class CanvasRenderer {
           this.hitstopFlashColor = PALETTE.blue;
           this.hitstopFlashAlpha = isAttract ? 0 : 0.12;
           this.triggerFeedback('medium', isAttract, true);
+          break;
+        case 'shatter':
+          this.particles.spawnBurst(ev.pos.x, ev.pos.y, 26, PALETTE.crimson, 320, 0.54);
+          this.popups.spawn(ev.pos.x, ev.pos.y - 32, 'SHATTER', PALETTE.crimson, 0.9, PALETTE.white);
+          this.hitstopFlashColor = PALETTE.crimson;
+          this.hitstopFlashAlpha = 0.16;
+          this.triggerFeedback('medium', false, true);
           break;
         case 'close_call':
           this.particles.spawnBurst(ev.pos.x, ev.pos.y, 20, PALETTE.crimson, 270, 0.46);
@@ -1093,8 +1106,9 @@ export class CanvasRenderer {
 
   private drawGhost(ctx: CanvasRenderingContext2D, ghost: ActiveGhost): void {
     const { x, y } = ghost.pos;
+    const disabled = ghost.ghostDisabledRemainingS > 0;
 
-    if (!ghost.isWarmingUp) {
+    if (!ghost.isWarmingUp && !disabled) {
       ctx.save();
       ctx.translate(x + 4.5, y + 6.5);
       ctx.rotate((ghost.angleDeg * Math.PI) / 180);
@@ -1111,7 +1125,7 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    if (ghost.isDashing && !ghost.isWarmingUp) {
+    if (ghost.isDashing && !ghost.isWarmingUp && !disabled) {
       const dx = x - ghost.prevPos.x;
       const dy = y - ghost.prevPos.y;
       const len = Math.hypot(dx, dy);
@@ -1138,11 +1152,37 @@ export class CanvasRenderer {
       x,
       y,
       ghost.angleDeg,
-      ghost.isWarmingUp,
+      ghost.isWarmingUp || disabled,
       PALETTE.blue,
       PALETTE.blueOutline,
       PALETTE.crimson,
     );
+
+    if (disabled) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((ghost.angleDeg * Math.PI) / 180);
+      ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.85);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(-7, -7);
+      ctx.lineTo(7, 7);
+      ctx.moveTo(7, -7);
+      ctx.lineTo(-7, 7);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = hexToRgba(PALETTE.paper, 0.9);
+      ctx.fillRect(x - 24, y + 18, 48, 13);
+      ctx.fillStyle = PALETTE.crimson;
+      ctx.font = `800 8px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('OFFLINE', x, y + 24.5);
+      ctx.restore();
+    }
 
     if (ghost.isWarmingUp) {
       const frac = Math.max(0, Math.min(1, ghost.warmupRemainingS / GHOST_WARMUP_S));

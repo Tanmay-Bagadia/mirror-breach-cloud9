@@ -79,6 +79,14 @@ describe('render invariants', () => {
     expect(renderer).toContain('drawBreachGuides');
   });
 
+  it('renders shattered ghosts as harmless OFFLINE wireframes with dash impact feedback', () => {
+    const renderer = readFileSync(new URL('renderer.ts', RENDER_DIR), 'utf8');
+    expect(renderer).toContain('ghost.ghostDisabledRemainingS');
+    expect(renderer).toContain('OFFLINE');
+    expect(renderer).toContain("case 'shatter'");
+    expect(renderer).toContain("this.triggerFeedback('medium'");
+  });
+
   it('insets the mobile arena border and dims the shared header', () => {
     const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
     const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));

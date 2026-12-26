@@ -83,6 +83,8 @@ export interface ActiveGhost {
   readonly isDashing: boolean;
   readonly warmupRemainingS: number;
   readonly isWarmingUp: boolean;
+  readonly ghostDisabledRemainingS: number;
+  readonly shatteredThisRound: boolean;
   readonly grazeCooldownS: number;
   readonly conePolygon: readonly Vec2[];
 }

@@ -75,6 +75,85 @@ function fringeRun() {
   return { sim, turret, step };
 }
 
+function ghostDashRun(playerPos: { x: number; y: number }, ghostAngleDeg = 0) {
+  const sim = new MirrorBreachSimulation('2026-12-18-01');
+  sim['isAttract'] = true;
+  sim['ghostTracks'] = [{ roundOrigin: 1, durationS: 15, frames: [[300, 300, ghostAngleDeg]] }];
+  sim['setupRound'](2);
+  sim['playerPos'] = playerPos;
+  sim['prevPlayerPos'] = playerPos;
+  sim['comboMult'] = 3;
+  sim['turret'].pos = { x: -1000, y: -1000 };
+  return sim;
+}
+
+function dashAcrossGhost(sim: MirrorBreachSimulation, moveX: number) {
+  let snap = sim.getSnapshot();
+  const events: SimulationEvent[] = [];
+  for (let i = 0; i < 18; i++) {
+    snap = sim.stepFrame(FIXED_DT, { moveX, moveY: 0, dash: i === 0 });
+    events.push(...snap.events);
+    if (snap.events.some((event) => event.type === 'shatter')) break;
+    if (i > 0 && !snap.isDashing) break;
+  }
+  return { snap, events };
+}
+
+describe('Shatter Dash', () => {
+  it('shatters a live ghost from behind, refunds Dash, awards points and disables its cone for 2.5s', () => {
+    const sim = ghostDashRun({ x: 245, y: 300 });
+    const { snap, events } = dashAcrossGhost(sim, 1);
+    const shatter = events.find((event) => event.type === 'shatter');
+
+    expect(shatter).toMatchObject({ type: 'shatter', sourceId: 'ghost-1', points: 1200, combo: 4 });
+    expect(snap.bankedScore).toBe(1200);
+    expect(snap.comboMult).toBe(4);
+    expect(snap.dashCooldownRemainingS).toBe(0);
+    expect(snap.ghosts[0]!.ghostDisabledRemainingS).toBeCloseTo(2.5);
+
+    sim['dashRemainingS'] = 0;
+    sim['playerPos'] = { x: 400, y: 300 };
+    for (let i = 0; i < 299; i++) {
+      const disabled = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+      expect(disabled.phase).toBe('playing');
+      expect(disabled.lockOnProgress).toBe(0);
+    }
+    expect(sim.getSnapshot().ghosts[0]!.ghostDisabledRemainingS).toBeGreaterThan(0);
+    const ghost = sim.getSnapshot().ghosts[0]!;
+    const ghostRad = (ghost.angleDeg * Math.PI) / 180;
+    sim['playerPos'] = { x: ghost.pos.x + Math.cos(ghostRad) * 100, y: ghost.pos.y + Math.sin(ghostRad) * 100 };
+    const expired = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    expect(expired.ghosts[0]!.ghostDisabledRemainingS).toBe(0);
+    expect(expired.lockOnProgress).toBeGreaterThan(0);
+  });
+
+  it('does not shatter a head-on frontal dash and preserves normal phase graze', () => {
+    const sim = ghostDashRun({ x: 355, y: 300 });
+    const { snap, events } = dashAcrossGhost(sim, -1);
+
+    expect(events.some((event) => event.type === 'shatter')).toBe(false);
+    expect(events.some((event) => event.type === 'phase_graze')).toBe(true);
+    expect(snap.comboMult).toBe(3);
+    expect(snap.bankedScore).toBe(1050);
+    expect(snap.ghosts[0]!.shatteredThisRound).toBe(false);
+  });
+
+  it('never shatters the same ghost twice in one round after its cone recovers', () => {
+    const sim = ghostDashRun({ x: 245, y: 300 });
+    const first = dashAcrossGhost(sim, 1);
+    expect(first.events.filter((event) => event.type === 'shatter')).toHaveLength(1);
+
+    sim['dashRemainingS'] = 0;
+    sim['playerPos'] = { x: 245, y: 300 };
+    for (let i = 0; i < 300; i++) sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    expect(sim.getSnapshot().ghosts[0]!.ghostDisabledRemainingS).toBe(0);
+
+    const second = dashAcrossGhost(sim, 1);
+    expect(second.events.filter((event) => event.type === 'shatter')).toHaveLength(0);
+    expect(second.snap.ghosts[0]!.shatteredThisRound).toBe(true);
+  });
+});
+
 describe('combo activity', () => {
   it('stays at x1 for an entire motionless 15s round in the fringe', () => {
     const { sim, step } = fringeRun();
