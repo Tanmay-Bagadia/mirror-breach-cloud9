@@ -49,6 +49,11 @@ const REWIND_SLICE_COUNT = 18;
 const REWIND_SLICE_HEIGHT = WORLD_HEIGHT / REWIND_SLICE_COUNT;
 const CHROMA_SPLIT_PX = 3;
 const BREACH_CRIMSON = '#E62626';
+const REBOOT_S = 0.6;
+
+function isRebooting(ghost: ActiveGhost): boolean {
+  return ghost.ghostDisabledRemainingS > 0 && ghost.ghostDisabledRemainingS <= REBOOT_S + 1e-9;
+}
 
 export interface CanvasRendererOptions {
   showCanvasHud?: boolean;
@@ -790,13 +795,19 @@ export class CanvasRenderer {
     ctx.lineTo(x - 10, y);
     ctx.closePath();
     ctx.strokeStyle = '#D99200';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.stroke();
-    ctx.fillStyle = '#F0B429';
-    ctx.font = `800 9px ${MONO_FONT}`;
+    const tagX = Math.max(30, Math.min(WORLD_WIDTH - 30, x));
+    const tagY = y < 34 ? y + 22 : y - 22;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.beginPath();
+    ctx.roundRect(tagX - 28, tagY - 9, 56, 18, 9);
+    ctx.fill();
+    ctx.fillStyle = PALETTE.goldLight;
+    ctx.font = `800 12px ${MONO_FONT}`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(`#1 ${rival.initials}`, x, y - 13);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`#1 ${rival.initials}`, tagX, tagY);
     ctx.restore();
   }
 
@@ -1123,7 +1134,7 @@ export class CanvasRenderer {
     wireframe: boolean,
     bodyHex: string = PALETTE.blue,
     outlineHex: string = PALETTE.blueOutline,
-    eyeHex: string = PALETTE.crimson,
+    eyeHex: string | undefined = wireframe ? undefined : PALETTE.crimson,
   ): void {
     ctx.save();
     ctx.translate(x, y);
@@ -1152,7 +1163,9 @@ export class CanvasRenderer {
       ctx.strokeStyle = outlineHex;
       ctx.lineWidth = 2.4;
       ctx.stroke();
+    }
 
+    if (eyeHex) {
       // Hostile Signal Crimson forward sensor visor
       ctx.fillStyle = eyeHex;
       ctx.strokeStyle = PALETTE.ink;
@@ -1172,6 +1185,9 @@ export class CanvasRenderer {
   private drawGhost(ctx: CanvasRenderingContext2D, ghost: ActiveGhost, dashReady = false): void {
     const { x, y } = ghost.pos;
     const disabled = ghost.ghostDisabledRemainingS > 0;
+    const rebooting = isRebooting(ghost);
+    const progress = Math.max(0, 1 - ghost.ghostDisabledRemainingS / REBOOT_S);
+    const pulse = this.prefersReducedMotion ? 1 : 0.7 + 0.3 * Math.cos(progress * 4 * Math.PI);
 
     if (!ghost.isWarmingUp && !disabled && !ghost.shatteredThisRound && dashReady) {
       const facingRad = (ghost.angleDeg * Math.PI) / 180;
@@ -1234,10 +1250,10 @@ export class CanvasRenderer {
       ghost.isWarmingUp || disabled,
       PALETTE.blue,
       PALETTE.blueOutline,
-      PALETTE.crimson,
+      rebooting ? hexToRgba(PALETTE.crimson, pulse) : undefined,
     );
 
-    if (disabled) {
+    if (disabled && !rebooting) {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate((ghost.angleDeg * Math.PI) / 180);
@@ -1251,20 +1267,10 @@ export class CanvasRenderer {
       ctx.lineTo(-7, 7);
       ctx.stroke();
       ctx.restore();
-
-      ctx.save();
-      ctx.fillStyle = hexToRgba(PALETTE.paper, 0.9);
-      ctx.fillRect(x - 24, y + 18, 48, 13);
-      ctx.fillStyle = PALETTE.crimson;
-      ctx.font = `800 8px ${MONO_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('OFFLINE', x, y + 24.5);
-      ctx.restore();
     }
 
-    if (ghost.isWarmingUp) {
-      const frac = Math.max(0, Math.min(1, ghost.warmupRemainingS / GHOST_WARMUP_S));
+    if (ghost.isWarmingUp || rebooting) {
+      const frac = rebooting ? progress : Math.max(0, Math.min(1, ghost.warmupRemainingS / GHOST_WARMUP_S));
       ctx.save();
       ctx.strokeStyle = hexToRgba(PALETTE.crimson, 0.25);
       ctx.lineWidth = 2.5;
@@ -1291,7 +1297,10 @@ export class CanvasRenderer {
     ctx.font = `800 ${GHOST_PILL_FONT_PX}px ${MONO_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const layouts = layoutGhostLabelPills(ghosts, playerPos, (text) => ctx.measureText(text).width);
+    const labels = ghosts.map(ghost => ghost.ghostDisabledRemainingS > 0
+      ? { ...ghost, status: isRebooting(ghost) ? 'REBOOT' : 'OFFLINE' }
+      : ghost);
+    const layouts = layoutGhostLabelPills(labels, playerPos, (text) => ctx.measureText(text).width);
     for (let i = 0; i < layouts.length; i++) {
       const pill = layouts[i]!;
       const ghost = ghosts[i]!;

@@ -210,6 +210,7 @@ export interface GhostPillInput {
   readonly id: string;
   readonly roundOrigin: number;
   readonly pos: Vec2;
+  readonly status?: string;
 }
 
 export interface GhostPillLayout {
@@ -275,7 +276,7 @@ export function layoutGhostLabelPills(
       }
     }
 
-    const text = crowded ? `G0${ghost.roundOrigin}` : `GHOST 0${ghost.roundOrigin}`;
+    const text = ghost.status ?? (crowded ? `G0${ghost.roundOrigin}` : `GHOST 0${ghost.roundOrigin}`);
     const w = Math.min(worldW - GHOST_PILL_MARGIN_PX * 2, Math.ceil(measureTextWidth(text)) + GHOST_PILL_PAD_X);
     const h = GHOST_PILL_HEIGHT_PX;
     const stepY = h + 4;

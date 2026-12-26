@@ -1,5 +1,8 @@
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { MirrorBreachSimulation } from '../src/engine/simulation';
+import { FIXED_DT } from '../src/engine/types';
+import { CanvasRenderer } from '../src/render/renderer';
 
 // Node type declarations are not a project dependency; Vitest runs this in Node.
 // @ts-expect-error Node built-in types are intentionally not installed.
@@ -89,6 +92,38 @@ describe('render invariants', () => {
     expect(renderer).toContain('!ghost.shatteredThisRound');
   });
 
+  it('fills a REBOOT ring only during the last 72 harmless ticks before lock-on resumes', () => {
+    const sim = new MirrorBreachSimulation('2026-12-26-15');
+    sim.startAttractMode();
+    const ghost = sim['activeGhosts'][0]!;
+    ghost.ghostDisabledRemainingS = 2.5;
+    ghost.shatteredThisRound = true;
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    const renderer = CanvasRenderer.prototype;
+    const labels: string[] = [];
+    const arcs: number[] = [];
+    const noop = () => {};
+    const ctx = {
+      save: noop, restore: noop, translate: noop, rotate: noop, beginPath: noop, closePath: noop,
+      setLineDash: noop, moveTo: noop, lineTo: noop, stroke: noop, fill: noop, fillRect: noop, strokeRect: noop,
+      measureText: (s: string) => ({ width: s.length * 10 }), fillText: (s: string) => labels.push(s),
+      arc: (_x: number, _y: number, _r: number, start: number, end: number) => arcs.push(end - start),
+    } as unknown as CanvasRenderingContext2D;
+    for (let tick = 1; tick <= 300; tick++) {
+      const angle = ghost.angleDeg * Math.PI / 180;
+      sim['playerPos'] = { x: ghost.pos.x + 40 * Math.cos(angle), y: ghost.pos.y + 40 * Math.sin(angle) };
+      const snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+      if (tick < 227) continue;
+      labels.length = arcs.length = 0;
+      renderer['drawGhost'](ctx, snap.ghosts[0]!);
+      renderer['drawGhostLabels'](ctx, snap.ghosts, snap.playerPos);
+      expect(snap.lockOnProgress > 0).toBe(tick === 300);
+      expect(labels.includes('OFFLINE')).toBe(tick < 228);
+      expect(labels.includes('REBOOT')).toBe(tick >= 228 && tick < 300);
+      if (tick >= 228 && tick < 300) expect(arcs.at(-1)).toBeCloseTo((tick - 228) / 72 * 2 * Math.PI);
+    }
+  });
+
   it('renders the hourly #1 pacer as a gold blueprint marker, never a lethal ghost', () => {
     const renderer = readFileSync(new URL('renderer.ts', RENDER_DIR), 'utf8');
     expect(renderer).toContain('private drawRivalGhost(');
@@ -99,6 +134,10 @@ describe('render invariants', () => {
     expect(marker).toContain('rgba(217, 146, 0, 0.35)');
     expect(marker).toContain('FIN');
     expect(marker).toContain('#1 ${rival.initials}');
+    expect(marker).toContain('ctx.lineWidth = 2.5');
+    expect(marker).toContain('800 12px ${MONO_FONT}');
+    expect(marker).toContain('ctx.fillStyle = PALETTE.ink');
+    expect(marker).toContain('ctx.roundRect(');
     expect(marker).not.toContain('drawGhost(');
     expect(marker).not.toContain('drawLaserCone(');
     expect(renderer).toContain('AHEAD OF #1');
