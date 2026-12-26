@@ -167,6 +167,29 @@ describe('render invariants', () => {
     expect(hasShadowBlurAccess("// renderer.shadowBlur\nconst label = 'renderer.shadowBlur';")).toBe(false);
   });
 
+  it('reserves a non-overlapping side column for the attract board with >= 12px gutter on desktop', () => {
+    const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
+    expect(css).toMatch(/\.game-stage\[data-attract='true'\]\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/);
+    const gap = Number(css.match(/\.game-stage\[data-attract='true'\]\s*\{[^}]*column-gap:\s*(\d+)px/)?.[1] ?? '0');
+    expect(gap).toBeGreaterThanOrEqual(12);
+    expect(css).toMatch(/\.game-stage\[data-attract='true'\]\s+\.attract-board\s*\{[^}]*grid-area:\s*1\s*\/\s*2/);
+    expect(css).toMatch(/\.game-stage\[data-attract='true'\]\s+\.attract-cta-wrap\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
+  });
+
+  it('labels the locked exit node EXIT LOCKED on the arena canvas', () => {
+    const labels: string[] = [];
+    const noop = () => {};
+    const ctx = {
+      save: noop, restore: noop, translate: noop, rotate: noop, beginPath: noop, closePath: noop,
+      setLineDash: noop, moveTo: noop, lineTo: noop, stroke: noop, fill: noop, fillRect: noop,
+      strokeRect: noop, arc: noop, fillText: (s: string) => labels.push(s),
+    } as unknown as CanvasRenderingContext2D;
+    const renderer = Object.assign(Object.create(CanvasRenderer.prototype), { clockS: 0 });
+    renderer.drawExitBeacon(ctx, { x: 1170, y: 620 }, false);
+    expect(labels).toContain('EXIT LOCKED');
+    expect(labels).not.toContain('LOCKED');
+  });
+
   it('keeps shadowBlur out of render source', () => {
     const violations = collectTypeScriptFiles(RENDER_DIR)
       .filter((fileUrl) => hasShadowBlurAccess(readFileSync(fileUrl, 'utf8'), fileUrl.href))

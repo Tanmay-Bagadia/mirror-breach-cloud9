@@ -287,6 +287,7 @@ describe('booth leaderboard & share helpers', () => {
     expect(parsed.searchParams.get('score')).toBe('14200');
     expect(parsed.searchParams.get('rounds')).toBe('4');
     expect(parsed.searchParams.get('grazes')).toBe('6');
+    expect(parsed.searchParams.get('callsign')).toBe('C9X');
   });
 
   it('keeps elapsed summary atomic and marks per-round seconds left', () => {
@@ -607,6 +608,25 @@ describe('zero-dependency QR encoder', () => {
 describe('shared result parsing, share base resolution, and inactivity tracker', () => {
   it('parses valid shared query params and rejects missing or out-of-range fields', () => {
     expect(parseSharedResult('?seed=2026-12-25-09&score=14200&rounds=4&grazes=6')).toEqual({
+      seedKey: '2026-12-25-09',
+      score: 14200,
+      roundsCleared: 4,
+      grazes: 6,
+    });
+    expect(parseSharedResult('?seed=2026-12-25-09&score=14200&rounds=4&grazes=6&callsign=c9x')).toEqual({
+      seedKey: '2026-12-25-09',
+      score: 14200,
+      roundsCleared: 4,
+      grazes: 6,
+      callsign: 'C9X',
+    });
+    expect(parseSharedResult('?seed=2026-12-25-09&score=14200&rounds=4&grazes=6&callsign=BAD!')).toEqual({
+      seedKey: '2026-12-25-09',
+      score: 14200,
+      roundsCleared: 4,
+      grazes: 6,
+    });
+    expect(parseSharedResult('?seed=2026-12-25-09&score=14200&rounds=4&grazes=6&callsign=FCK')).toEqual({
       seedKey: '2026-12-25-09',
       score: 14200,
       roundsCleared: 4,
@@ -1163,7 +1183,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       if (!linkButton) return;
 
       const expectedUrl =
-        'https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-09&score=4320&rounds=1&grazes=1';
+        'https://tanmay-bagadia.github.io/mirror-breach-cloud9/?seed=2026-12-25-09&score=4320&rounds=1&grazes=1&callsign=AB1';
       expect(dom.byClass.get('.proof-qr-meta')?.textContent).toBe('SCAN  •  2026-12-25-09');
       expect(drawSpy.mock.calls[0]?.[1]).toBe(expectedUrl);
       expect(linkButton.hidden).toBe(false);
@@ -1439,12 +1459,20 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const note = dom.byClass.get('.attract-play-note');
       expect(note?.textContent).toBe('Playing requires a desktop or booth keyboard (WASD / arrows).');
       expect(dom.byClass.get('.attract-seed')?.textContent).toBe('2026-12-25-09');
-      expect(dom.byClass.get('.hud-banner')?.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER');
+      expect(dom.byClass.get('.hud-banner')?.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH GHOSTS TO SHATTER');
+      expect(stageRoot.dataset.attract).toBe('true');
       expect(dom.byClass.get('.attract-list')?.children[0]?.children.map((cell) => cell.textContent))
         .toEqual(['#1', 'AAA', 'R0', '300']);
 
+      hud.update(snapshot, [row], false, false, false, null, true);
+      expect(attract.hidden).toBe(false);
+      expect(cta.hidden).toBe(true);
+      hud.update(snapshot, [row], false, false, false, null, false);
+      expect(cta.hidden).toBe(false);
+
       hud.update(snapshot, [row], false, true);
       expect(topRoot.dataset.shared).toBe('true');
+      expect(stageRoot.dataset.attract).toBe('false');
       expect(attract.hidden).toBe(true);
       expect(cta.hidden).toBe(true);
       hud.update(makeSnapshot({ isAttract: true, phase: 'rewinding', seedKey: row.seedKey }), [row], false, true);
@@ -1452,6 +1480,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(cta.hidden).toBe(true);
       hud.update(snapshot, [row], false, false);
       expect(topRoot.dataset.shared).toBe('false');
+      expect(stageRoot.dataset.attract).toBe('true');
       expect(attract.hidden).toBe(false);
       expect(cta.hidden).toBe(false);
     } finally {
@@ -1527,7 +1556,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     }
   });
 
-  it('shows both Check-In prompts and accepts WAS plus Space but not partial input', () => {
+  it('shows both Check-In prompts and submits on Space unconditionally for empty and 1-3 char input', () => {
     const dom = makeFakeDom();
     vi.stubGlobal('document', dom.doc);
     vi.stubGlobal('navigator', {});
@@ -1538,11 +1567,20 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       overlay.open('2026-12-26-15');
       expect.soft(dom.byClass.get('.checkin-backdrop')!.innerHTML).toContain('ENTER / SPACE · A / START');
       const input = dom.byClass.get('.checkin-input')!;
-      input.value = 'WA';
-      input.dispatch('keydown', { key: ' ', code: 'Space' });
+      const error = dom.byClass.get('.checkin-error')!;
+
+      const preventPartial = vi.fn();
+      input.value = 'WD';
+      input.dispatch('keydown', { key: ' ', code: 'Space', preventDefault: preventPartial });
+      expect(preventPartial).toHaveBeenCalledOnce();
       expect(onConfirm).not.toHaveBeenCalled();
+      expect(error.hidden).toBe(false);
+      expect(error.textContent).toBe('ENTER 3 CHARACTERS (A–Z, 0–9)');
+
+      const preventValid = vi.fn();
       input.value = 'WAS';
-      input.dispatch('keydown', { key: ' ', code: 'Space' });
+      input.dispatch('keydown', { key: ' ', code: 'Space', preventDefault: preventValid });
+      expect(preventValid).toHaveBeenCalledOnce();
       expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ callsign: 'WAS' }));
     } finally {
       vi.unstubAllGlobals();
@@ -1625,8 +1663,11 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
 
       card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1 });
       expect(layout.classList.contains('proof-card--shared')).toBe(true);
+      expect(dom.byClass.get('.proof-delta')?.textContent).toBe('READ-ONLY SNAPSHOT');
       expect(stats.textContent).toContain('1 GRAZE  |');
       expect(stats.textContent).not.toContain('elapsed');
+      card.showSharedResult({ seedKey: '2026-12-25-09', score: 4320, roundsCleared: 2, grazes: 1, callsign: 'C9X' });
+      expect(dom.byClass.get('.proof-delta')?.textContent).toBe('AGENT C9X · READ-ONLY SNAPSHOT');
       card.show(makeSnapshot({ history: [{ ...makeSnapshot({}).history[0]!, grazes: 2 }] }), board);
       expect(layout.classList.contains('proof-card--shared')).toBe(false);
       expect(stats.textContent).toContain('2 GRAZES  |');
@@ -1712,7 +1753,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
 
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false);
       expect(topBar.dataset.mode).toBe('attract');
-      expect(bannerEl.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER');
+      expect(bannerEl.textContent).toBe('PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH GHOSTS TO SHATTER');
       expect(attractPrompt.textContent).toBe('PRESS SPACE OR A MOVEMENT KEY TO BREACH');
       expect(attractCta.hidden).toBe(false);
       hud.update(makeSnapshot({ isAttract: true, phase: 'attract' }), board, false, true);
@@ -1722,7 +1763,8 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
 
       hud.update(makeSnapshot({ phase: 'playing', coreCollected: false }), board, false);
       expect(topBar.dataset.mode).toBe('player');
-      expect(bannerEl.textContent).toContain('GOLD CORE');
+      expect(stageRoot.dataset.attract).toBe('false');
+      expect(bannerEl.textContent).toBe('GRAB GOLD CORE → REACH EXIT');
       hud.update(makeSnapshot({ phase: 'playing', coreCollected: true }), board, false);
       expect(bannerEl.textContent).toContain('EXIT');
 

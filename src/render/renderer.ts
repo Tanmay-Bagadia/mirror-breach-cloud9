@@ -866,7 +866,7 @@ export class CanvasRenderer {
       ctx.fillText('EXIT LIVE', pos.x, pos.y + 49.5);
     } else {
       ctx.fillStyle = hexToRgba(PALETTE.ink, 0.45);
-      ctx.fillText('LOCKED', pos.x, pos.y + 40);
+      ctx.fillText('EXIT LOCKED', pos.x, pos.y + 40);
     }
     ctx.restore();
   }

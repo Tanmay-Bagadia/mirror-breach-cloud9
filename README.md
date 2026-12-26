@@ -58,7 +58,7 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 - **Hourly #1 pacer.** A compact per-seed 15 Hz replay tracks the Top 5 leader as a gold blueprint marker; it has no cone, collisions or score effect and gracefully skips unavailable/corrupt storage.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **239 Vitest tests across 17 files.** Coverage includes 24 hourly demo seeds, Round 1 launch countdown and bleed guard, competing callsign claims, ghost reboot timing and midnight board rollover.
+- **242 Vitest tests across 17 files.** Coverage includes 24 hourly demo seeds, Round 1 launch countdown and bleed guard, tab-hide/blur freeze, Check-In `Space` submit, competing callsign claims, ghost reboot timing and midnight board rollover.
 
 ## Local Development
 
@@ -83,7 +83,7 @@ With the dev server running, open `/tests/attract-layout.html` to check canvas c
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
 │   └── ui/              # HUD, second screen, standings, Proof Card and QR
-├── tests/               # 17 Vitest files / 239 tests + browser layout check
+├── tests/               # 17 Vitest files / 242 tests + browser layout check
 ├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions

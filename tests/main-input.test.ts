@@ -26,6 +26,7 @@ async function setupHarness(options: {
   let onNewPlayer: (() => void) | undefined;
   let submitCheckInExternalCalls = 0;
   let lastHudCallsign: string | null = null;
+  let lastHudCheckInVisible: boolean | undefined;
   const audioCalls = { toggles: 0, resets: 0, lastLoopActive: false };
   const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
   const documentListeners = new Map<string, () => void>();
@@ -154,8 +155,17 @@ async function setupHarness(options: {
       constructor(_topRoot: unknown, _stageRoot: unknown, callbacks: { onStartFromAttract: () => void }) {
         startFromAttract = callbacks.onStartFromAttract;
       }
-      update(_s: unknown, _b: unknown, _m: unknown, _sh: unknown, _gp: unknown, callsign: string | null = null): void {
+      update(
+        _s: unknown,
+        _b: unknown,
+        _m: unknown,
+        _sh: unknown,
+        _gp: unknown,
+        callsign: string | null = null,
+        checkInVisibleArg?: boolean,
+      ): void {
         lastHudCallsign = callsign;
+        lastHudCheckInVisible = checkInVisibleArg;
       }
     },
   }));
@@ -269,6 +279,7 @@ async function setupHarness(options: {
     clickNewPlayer: () => onNewPlayer?.(),
     getSubmitCheckInExternalCalls: () => submitCheckInExternalCalls,
     getLastHudCallsign: () => lastHudCallsign,
+    getLastHudCheckInVisible: () => lastHudCheckInVisible,
     stageListeners,
     startFromAttract: () => startFromAttract?.(),
     windowListeners,
@@ -791,5 +802,65 @@ it.each([
     expect(canvasHarness.rendered.snapshot?.events.some((event) => event.type === 'dash_start')).toBe(false);
   } finally {
     await canvasHarness.cleanup();
+  }
+});
+
+it('freezes round timer and 60s booth cap when blurred or hidden for 5000ms mid-run', async () => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    h.startFromAttract();
+    expect(h.getLastHudCheckInVisible()).toBe(true);
+    h.confirmCheckIn('ACE');
+    expect(h.getLastHudCheckInVisible()).toBe(false);
+
+    // Advance past the 1.2s launch countdown so active round timer and 60s cap are running.
+    for (let ms = 50; ms <= 1_200; ms += 50) {
+      h.setNow(ms);
+      h.frames.shift()?.(ms);
+    }
+    h.setNow(1_216);
+    h.frames.shift()?.(1_216);
+    const beforeBlur = h.rendered.snapshot!;
+    expect(beforeBlur.phase).toBe('playing');
+
+    // Blur without hiding tab for 5000ms, firing intermediate frames.
+    h.windowListeners.get('blur')?.({} as unknown as KeyboardEvent);
+    h.setNow(3_716);
+    h.frames.shift()?.(3_716);
+    h.setNow(6_216);
+    h.frames.shift()?.(6_216);
+    h.windowListeners.get('focus')?.({} as unknown as KeyboardEvent);
+    h.frames.shift()?.(6_216);
+    const afterBlur = h.rendered.snapshot!;
+    expect(afterBlur.phase).toBe('playing');
+    expect(afterBlur.roundTimeRemainingS).toBe(beforeBlur.roundTimeRemainingS);
+    expect(afterBlur.totalTimeElapsedS).toBe(beforeBlur.totalTimeElapsedS);
+    expect(afterBlur.playerPos).toEqual(beforeBlur.playerPos);
+
+    // Hide tab for 5000ms, then resume cleanly without burning time or teleporting.
+    h.setHidden(true);
+    h.setNow(8_716);
+    h.frames.shift()?.(8_716);
+    h.setNow(11_216);
+    h.setHidden(false);
+    h.frames.shift()?.(11_216);
+    const afterHide = h.rendered.snapshot!;
+    expect(afterHide.phase).toBe('playing');
+    expect(afterHide.roundTimeRemainingS).toBe(beforeBlur.roundTimeRemainingS);
+    expect(afterHide.totalTimeElapsedS).toBe(beforeBlur.totalTimeElapsedS);
+    expect(afterHide.playerPos).toEqual(beforeBlur.playerPos);
+
+    // Long 65s blur must not trip the 60s booth cap on resume.
+    h.windowListeners.get('blur')?.({} as unknown as KeyboardEvent);
+    h.setNow(76_216);
+    h.frames.shift()?.(76_216);
+    h.windowListeners.get('focus')?.({} as unknown as KeyboardEvent);
+    h.frames.shift()?.(76_216);
+    const afterLongBlur = h.rendered.snapshot!;
+    expect(afterLongBlur.phase).toBe('playing');
+    expect(afterLongBlur.roundTimeRemainingS).toBe(beforeBlur.roundTimeRemainingS);
+  } finally {
+    await h.cleanup();
   }
 });

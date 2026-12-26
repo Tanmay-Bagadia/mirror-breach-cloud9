@@ -177,7 +177,9 @@ export class ProofCardOverlay {
     this.backdrop.dataset.outcome = result.roundsCleared === TOTAL_ROUNDS ? 'breach' : 'shared';
     this.outcomeTag.textContent = 'SHARED RESULT';
     this.scoreEl.textContent = `${result.score.toLocaleString('en-US')} PTS`;
-    this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
+    this.deltaEl.textContent = result.callsign
+      ? `AGENT ${result.callsign} · READ-ONLY SNAPSHOT`
+      : 'READ-ONLY SNAPSHOT';
     this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${formatGrazes(result.grazes)}  |  SEED ${result.seedKey}`;
 
     this.savedNote.hidden = true;
@@ -330,7 +332,7 @@ export class ProofCardOverlay {
         ? resolveShareBaseUrl(window.location.href, configuredBase)
         : resolveShareBaseUrl('https://mirror-breach.app/', configuredBase);
     this.qrCanvas.hidden = true;
-    this.shareUrl = shareBase ? buildResultShareUrl(shareBase, this.currentEntry) : null;
+    this.shareUrl = shareBase ? buildResultShareUrl(shareBase, this.currentEntry, Boolean(session)) : null;
     if (!this.shareUrl) {
       this.qrMeta.textContent = 'SET SHARE URL TO ENABLE SHARING';
     } else {

@@ -108,6 +108,7 @@ function updateHud(snap: EngineSnapshot): void {
     proofCard.isSharedResult(),
     gamepad.connected,
     activeSession?.callsign ?? null,
+    checkIn.isVisible(),
   );
 }
 
@@ -325,12 +326,28 @@ function clearInput(): void {
   dashQueued = false;
 }
 
-window.addEventListener('blur', clearInput);
-document.addEventListener('visibilitychange', () => {
+let windowBlurred = false;
+
+function rebaseClock(): void {
+  lastWallMs = performance.now();
+  sim.resetFrameClock();
+}
+
+window.addEventListener('blur', () => {
+  windowBlurred = true;
+  clearInput();
+});
+window.addEventListener('focus', () => {
+  windowBlurred = false;
   clearInput();
   if (!document.hidden) {
-    lastWallMs = performance.now();
-    sim.resetFrameClock();
+    rebaseClock();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  clearInput();
+  if (!document.hidden && !windowBlurred) {
+    rebaseClock();
   }
 });
 
@@ -355,7 +372,7 @@ canvas.addEventListener('pointerdown', () => {
 });
 
 function tick(_rafNowMs: number): void {
-  if (document.hidden) {
+  if (document.hidden || windowBlurred) {
     requestAnimationFrame(tick);
     return;
   }

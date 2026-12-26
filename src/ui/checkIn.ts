@@ -88,10 +88,7 @@ export class CheckInOverlay {
         this.submit();
       } else if (event.key === ' ' || event.code === 'Space') {
         event.preventDefault();
-        const length = this.input.value.trim().length;
-        if (length === 0 || length === 3) {
-          this.submit();
-        }
+        this.submit();
       } else if (event.key === 'Escape') {
         event.preventDefault();
         this.hide();

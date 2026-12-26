@@ -642,6 +642,21 @@ body {
   box-shadow: 4px 4px 0 var(--mb-ink);
 }
 
+@media (min-width: 781px) {
+  .game-stage[data-attract='true'] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 20px;
+  }
+
+  .game-stage[data-attract='true'] .attract-board {
+    grid-area: 1 / 2;
+  }
+
+  .game-stage[data-attract='true'] .attract-cta-wrap {
+    grid-column: 1 / -1;
+  }
+}
+
 /* End-of-Run Swiss Brutalist Proof Card */
 .proof-backdrop {
   position: absolute;

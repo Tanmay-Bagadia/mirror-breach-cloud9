@@ -53,6 +53,7 @@ export interface SharedResult {
   readonly score: number;
   readonly roundsCleared: number;
   readonly grazes: number;
+  readonly callsign?: string;
 }
 
 export interface RivalRun {
@@ -641,7 +642,19 @@ export function parseSharedResult(search: string): SharedResult | null {
   const roundsCleared = parseBoundedInt(params.get('rounds'), 0, TOTAL_ROUNDS);
   const grazes = parseBoundedInt(params.get('grazes'), 0, MAX_SHARED_GRAZES);
   if (score === null || roundsCleared === null || grazes === null) return null;
-  return { seedKey: seed, score, roundsCleared, grazes };
+  const rawCallsign = params.get('callsign');
+  const upperCallsign = rawCallsign?.toUpperCase() ?? null;
+  const callsign =
+    upperCallsign && INITIALS_RE.test(upperCallsign) && !isCallsignBlocked(upperCallsign)
+      ? upperCallsign
+      : undefined;
+  return {
+    seedKey: seed,
+    score,
+    roundsCleared,
+    grazes,
+    ...(callsign ? { callsign } : {}),
+  };
 }
 
 function normalizePublicShareBase(raw: string): string | null {
@@ -691,7 +704,11 @@ export function resolveShareBaseUrl(currentHref: string, configuredBase?: string
   return normalizePublicShareBase(currentHref);
 }
 
-export function buildResultShareUrl(baseUrl: string, entry: LeaderboardEntry): string {
+export function buildResultShareUrl(
+  baseUrl: string,
+  entry: LeaderboardEntry,
+  includeCallsign = true,
+): string {
   const cleanBase = baseUrl.split('?')[0]?.split('#')[0] || 'https://mirror-breach.app/';
   const params = new URLSearchParams({
     seed: entry.seedKey,
@@ -699,5 +716,11 @@ export function buildResultShareUrl(baseUrl: string, entry: LeaderboardEntry): s
     rounds: String(entry.roundsCleared),
     grazes: String(entry.grazes),
   });
+  if (includeCallsign) {
+    const callsign = parseExactInitials(entry.initials);
+    if (callsign && !isCallsignBlocked(callsign)) {
+      params.set('callsign', callsign);
+    }
+  }
   return `${cleanBase}?${params.toString()}`;
 }

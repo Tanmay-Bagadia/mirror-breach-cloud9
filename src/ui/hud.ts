@@ -38,7 +38,7 @@ export class HudOverlay {
 
   constructor(
     private readonly topRoot: HTMLElement,
-    stageRoot: HTMLElement,
+    private readonly stageRoot: HTMLElement,
     callbacks: HudCallbacks,
   ) {
     this.topBar = document.createElement('header');
@@ -152,6 +152,7 @@ export class HudOverlay {
     sharedResultVisible = false,
     gamepadConnected = false,
     callsign: string | null = null,
+    checkInVisible = false,
   ): void {
     this.topRoot.dataset.shared = String(sharedResultVisible);
     this.topRoot.inert = sharedResultVisible;
@@ -222,7 +223,7 @@ export class HudOverlay {
     let banner: string | null = null;
     let accent = 'cyan';
     if (snapshot.isAttract) {
-      banner = 'PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER';
+      banner = 'PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH GHOSTS TO SHATTER';
       accent = 'muted';
     } else if (
       snapshot.bannerText &&
@@ -241,7 +242,7 @@ export class HudOverlay {
     } else if (snapshot.phase === 'playing') {
       banner = snapshot.coreCollected
         ? 'OBJECTIVE: EXIT LIVE — REACH EXIT'
-        : 'OBJECTIVE: TAKE THE LARGE GOLD CORE';
+        : 'GRAB GOLD CORE → REACH EXIT';
       accent = snapshot.coreCollected ? 'cyan' : 'gold';
     }
 
@@ -259,8 +260,10 @@ export class HudOverlay {
 
     // Attract Mode leaderboard & CTA (remains visible through demo hitstop/rewind)
     const isAttract = snapshot.isAttract;
-    this.attractEl.hidden = !isAttract || sharedResultVisible;
-    this.attractCta.hidden = !isAttract || sharedResultVisible;
+    const showAttract = isAttract && !sharedResultVisible;
+    this.stageRoot.dataset.attract = String(showAttract);
+    this.attractEl.hidden = !showAttract;
+    this.attractCta.hidden = !showAttract || checkInVisible;
     if (isAttract) {
       const boardKey = `${snapshot.seedKey}:${board.length}:${board.map((e) => `${e.initials}${e.score}`).join(',')}`;
       if (boardKey !== this.lastBoardKey) {
