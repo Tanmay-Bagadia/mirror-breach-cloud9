@@ -15,7 +15,7 @@ Hardened in **JetBrains WebStorm + JetBrains Air / Junie**. Follow the [engineer
 ## How to Play / Controls
 
 1. **Take the large gold Core and reach the exit.** You have 15 seconds per round. The Core flips the turret into a faster reverse sweep and marks your exit path in crimson. Small diamond shards award `300 × combo`, increase your multiplier, reset Dash cooldown and combo decay, and ping with a gold ring.
-2. **Shatter ghosts from the side or behind with a Dash.** It awards `400 × combo`, refunds Dash, and disables that ghost's cone for 2.5 seconds (once per ghost each round).
+2. **Shatter ghosts from the side or behind with a Dash.** It awards `400 × combo`, refunds Dash, and disables that ghost's cone for 2.5 seconds (once per ghost each round). During the final 0.6 seconds, `REBOOT` and a filling crimson ring warn you before the laser returns.
 3. **Leave yourself a way back.** Your route rewinds in 0.6 seconds, then patrols back and forth. Hide behind pillars or Phase Dash through a laser cone. By round four, you're dodging three past versions of yourself.
 4. **Clear all four rounds** to double your banked score. Chase the hourly booth record, then scan the Proof Card to take your result with you.
 
@@ -23,17 +23,18 @@ When a run takes hourly #1, its recorded paths become the next player's gold, ha
 
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
-| Start from the demo | `Space` or move | `A`, `RB`, `RT` or move |
+| Open Check-In from the demo | `Space` or move | `A`, `RB`, `RT` or move |
+| Confirm callsign or accept an auto-ID | `Enter` or `Space` | `A` or `Start` |
 | Move | `WASD` or arrows | Left stick or D-pad |
 | Phase Dash | `Space` or `Shift` | `A`, `RB` or `RT` (press again to dash) |
 | Restart | `R` | `Y` or `Start` |
 | Toggle audio | `M` | Use the Audio button |
 
-Connect a controller on desktop and press a button to let the browser detect it. Look for `GAMEPAD READY`. Use the keyboard to enter initials. On phones, `WATCH LIVE DEMO` dismisses the shared snapshot without enabling touch play.
+Enter three letters or digits at Check-In, or leave it blank for the next available `P01`–`P99`. Retries keep your callsign; choose `NEW PLAYER` to hand over. On desktop, press a controller button and look for `GAMEPAD READY`. On phones, `WATCH LIVE DEMO` dismisses the shared snapshot without enabling touch play.
 
 ## Second-monitor booth setup
 
-Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<code>?mode=board</code>](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?mode=board) in separate windows **on the same origin and browser profile**. Move the board to the second screen and enter browser fullscreen. Save three initials after a qualifying run: the newest entry lights up, even if it isn't first.
+Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<code>?mode=board</code>](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?mode=board) in separate windows **on the same origin and browser profile**. Move the board to the second screen and enter browser fullscreen. Qualifying scores save automatically under the checked-in callsign. The newest entry lights up, even if it isn't first.
 
 `BroadcastChannel('mirror-breach-booth')` tells the display to reload the saved Top 5. Browser storage events work independently as a fallback. Standings rotate with the UTC hour; no server, account or cross-device sync is involved.
 
@@ -57,9 +58,11 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 - **Hourly #1 pacer.** A compact per-seed 15 Hz replay tracks the Top 5 leader as a gold blueprint marker; it has no cone, collisions or score effect and gracefully skips unavailable/corrupt storage.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **225 Vitest tests across 16 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
+- **233 Vitest tests across 16 files.** Coverage includes 24 hourly demo seeds, competing callsign claims, ghost reboot timing and midnight board rollover.
 
 ## Local Development
+
+Use Node.js 26, matching CI and the Pages build. The test runner is Vitest 5.1.x.
 
 ```bash
 npm ci
@@ -69,7 +72,7 @@ npm run dev
 Open the local URL printed by Vite. Use the [live build](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) for QR sharing; localhost links are intentionally disabled.
 
 Run `npm run relay` for type checking, tests, production build and guardrails. Use `npm run preview` to serve the resulting `dist/`.
-With the dev server running, open `/tests/attract-layout.html` to check all four corner markers at 1366×768 with zero to five leaderboard entries.
+With the dev server running, open `/tests/attract-layout.html` to check canvas clearance and all four corner markers at 1366×768 with zero to five leaderboard entries.
 
 ## Repository Structure
 
@@ -80,7 +83,7 @@ With the dev server running, open `/tests/attract-layout.html` to check all four
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
 │   └── ui/              # HUD, second screen, standings, Proof Card and QR
-├── tests/               # 16 Vitest files / 225 tests + browser layout check
+├── tests/               # 16 Vitest files / 233 tests + browser layout check
 ├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions
