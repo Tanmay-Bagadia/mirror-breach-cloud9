@@ -1,6 +1,8 @@
 # Default ignored files
 /shelf/
 /workspace.xml
+/tasks.xml
+/usage.statistics.xml
 # Markdown personal settings
 /markdown.xml
 # Editor-based HTTP Client requests
