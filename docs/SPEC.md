@@ -7,8 +7,8 @@
 - **Build & Language:** Vite + TypeScript (strict mode, `noUncheckedIndexedAccess: true`)
 - **Renderer:** Pure HTML5 Canvas 2D (`1280×720` logical coordinate space scaled cleanly to any 16:9/fullscreen viewport via `devicePixelRatio`)
 - **Audio:** Native Web Audio API procedural synthesizer (zero `.mp3`/`.wav` files)
-- **Testing:** Vitest `5.1.x` on Node.js `26` in CI and before the GitHub Pages build.
-- **Hosting:** GitHub Pages (static deploy, no runtime dependencies).
+- **Testing:** Vitest `5.1.x` (`17` test files / `242` tests) on Node.js `26` in CI and before the GitHub Pages build.
+- **Hosting:** GitHub Pages (static deploy, `0` runtime dependencies, `0` `ctx.shadowBlur`).
 - **IDE / Agent Split (Cloud9 Rubric Compliance):**
   - **Antigravity:** Milestone implementation, procedural math/audio generation, browser visual QA.
   - **JetBrains WebStorm + JetBrains Air / Junie:** All Vitest test runs, TypeScript refactoring passes, performance profiling, git commits, and `.idea/` + `.air/`/`.junie/` workflow evidence for Cloud9 Criterion #1 and the $1,000 `AI_SHOWCASE.md` bonus.
@@ -22,7 +22,7 @@
 
 ## 4. Core Gameplay Loop & Pre-Mortem Fixes (Non-Negotiable)
 1. **4 Rounds × 15 Seconds = 60s Hard Booth Cap.** Count only active `playing` time, excluding hit-stop, rewind, detonation and pauses.
-   - Hiding the tab clears held movement and queued dash, freezing simulation and run time until visible again.
+   - Hiding the tab or blurring the window clears held movement and queued dash, freezing the simulation, round timer, and `60s` booth cap until focus returns (with clock rebase on resume).
 2. **4-Corner Rotating Spawns & Exits (Fixes Spawn/Exit Camping):**
    - Round 1: Spawn Top-Left `(110, 140)` → Exit Bottom-Right `(1170, 620)`
    - Round 2: Spawn Bottom-Left `(110, 620)` → Exit Top-Right `(1170, 140)`
@@ -59,19 +59,19 @@
   - Arena pillar layout (from curated, BFS-verified cover templates) + Core positions seed from `YYYY-MM-DD-HH` so all booth players in the same hour compete on an identical vault.
 
 ## 6. Booth UX, 10-Foot Readability & Viral Proof
-- **Zero-Modal Instant Restart:** `R` resets the run in `< 50ms` for the active player session (keeping their callsign across retries, `launchCountdownRemainingS = 0`). Entering from Attract mode or clicking `NEW PLAYER` opens a compact **Player Check-In** overlay (`^[A-Z0-9]{3}$`, `Enter`/`Space` or Gamepad `A`/`Start` on empty auto-assigns `P01`..`P99`, blocking previously claimed callsigns and offensive tags). Gamepad `Y`/`Start` restarts active sessions instantly.
+- **Zero-Modal Instant Restart:** `R` resets the run in `< 50ms` for the active player session (keeping their callsign across retries, `launchCountdownRemainingS = 0`). Entering from Attract mode or clicking `NEW PLAYER` opens a compact **Player Check-In** overlay (`^[A-Z0-9]{3}$`, `Enter`/`Space` or Gamepad `A`/`Start` submits unconditionally; empty auto-assigns `P01`..`P99`, blocking previously claimed callsigns and offensive tags, while hiding the bottom attract CTA). Gamepad `Y`/`Start` restarts active sessions instantly.
 - **Round 1 Launch Countdown:** Only a live player's Round 1 start after Check-In begins with `launchCountdownRemainingS = 1.2` (`0.4s`/beat: `3` → `2` → `1`), emitting `launch_tick` (`3`, `2`, `1`) and `launch_go`. Attract Mode, Rounds 2–4, and instant `R` retries stay at `0`. While active, the `15.0s` timer, `60s` cap, player motion, Dash, turret sweep, and Rival/ghost playback freeze and the player takes no damage. Input is ignored during the first `0.2s` (`remaining > 1.0s`, dropping queued Dash) to block Check-In bleed; once `remaining <= 1.0s`, any directional movement or Dash sets `launchCountdownRemainingS = 0` and runs live gameplay on that tick. The renderer draws a centered `3`/`2`/`1` card with `MOVE TO START`, a contracting spawn focus ring, and a `0.3s` `BREACH // GO` fade (zero `ctx.shadowBlur`); Web Audio plays subtle rising ticks and an upbeat launch tone while keeping the R1 pulse paused until launch.
 - **Attract Mode:** The `12s` idle timeout never interrupts live play. An abandoned round expires at `15s`, then the proof card returns to the AI demo and Top 5 leaderboard after `40s` idle (clearing the active session).
   - The demo cycles through R2–R4, opening with a live R1 replay. It predicts moving cones and the Core reversal, steers around blocked routes and replans after escape dashes or large detours using normal player physics.
-  - At `1366×768`, the Top 5 fits in the right gutter without covering the canvas. The strip teaches `PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER`.
-  - Check-In shows `ENTER / SPACE · A / START` for a complete callsign or an empty field (auto-ID). Space never submits a partial name.
+  - At `1366×768` and `1920×1080`, the Top 5 sits in a dedicated right-column grid track (`.game-stage[data-attract='true']`, `>= 94px` gutter) without covering the canvas. Locked exits read `EXIT LOCKED`; pre-Core active-play banners read `GRAB GOLD CORE → REACH EXIT`; the demo strip teaches `PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH GHOSTS TO SHATTER`.
+  - Check-In shows `ENTER / SPACE · A / START`; `Space` submits unconditionally (empty auto-assigns `P01`–`P99`; partial/invalid input stays on Check-In with a validation error) while the bottom attract CTA stays hidden.
 - **10-Foot HUD:** The top bar shows the round, timer, score, combo and Dash charge, plus `AGENT: XXX` for an active session. Pace fill caps at 100%.
   - `DEMO PACE` shows demo points or score / record. `PACING #1 XXX` shows score / target while the Rival is present.
   - Otherwise, `VAULT RECORD: UNCLAIMED` shows points on an empty board. `YOU vs #1 BOOTH` shows score / record until the player overtakes it, then `NEW #1 (+delta)`.
 - **Session-Locked Anti-Spoofing & Auto-Save:** Check-In validates and reserves callsigns under an origin-wide Web Lock per `mirror-breach:claimed:${seedKey}` (synchronous recheck without Web Locks). Legacy leaderboard names count as claimed. A duplicate custom name or failed reservation keeps Check-In open; competing auto-IDs advance to the next free number. Scores auto-save under the active `sessionId` with one Personal Best row per callsign (`PERSONAL BEST KEPT` when lower).
 - **Hourly #1 Rival Ghost (I1):** When an auto-saved run takes rank #1, it stores `{ initials, score, tracks }` for its cleared rounds under `mirror-breach:rival:${seedKey}`. Rival tracks omit dash flags, downsample to `15Hz`, and stay below `15KB`; unavailable, corrupt or quota-blocked rival storage never blocks Top 5 writes. On player-run start, the matching round replays once as a matte-gold hollow diamond with a faint breadcrumb and `#1 ${initials}` tag, then fades as `FIN` at the exit. It has no cone, collision, graze, close-call, shatter, scoring or attract-AI effect; clearing faster than the rival emits `AHEAD OF #1`.
   - The Rival diamond uses a `2.5px` stroke and a `12px` bold monospace gold tag on an ink pill, distinct from pickups.
-- **Proof Card:** Shows the score and rank feedback, a shareable five-line Run-Story Grid and a locally generated QR code. Shared URLs are unsigned, read-only snapshots, not verified results; opening one never adds a score to the booth board.
+- **Proof Card:** Shows the score and rank feedback, a shareable five-line Run-Story Grid and a locally generated QR code. Share/QR URLs include `seed`, `score`, `rounds`, `grazes`, and (for active sessions with non-blocked callsigns) `&callsign=`; opening one renders `AGENT XXX · READ-ONLY SNAPSHOT` (unsigned, read-only, never writes to the booth board).
 
 ## 7. Required Vitest Unit Tests (`tests/`)
 1. `rotation.test.ts`: Verify all 4 rounds use distinct non-overlapping Spawn/Exit corners and `1.2s` ghost warm-up prevents `t=0` kills.
