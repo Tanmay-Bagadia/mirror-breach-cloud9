@@ -527,20 +527,28 @@ it('applies proof grace only to an open run card', async () => {
   } finally {
     await harness.cleanup();
   }
+});
 
-  const closedCardHarness = await setupHarness();
+it('lets an idle run expire at 15s and shows proof for 40s before returning to the demo', async () => {
+  const h = await setupHarness();
   try {
     await import('../src/main');
-    closedCardHarness.windowListeners.get('keydown')!({
-      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
-      preventDefault: () => {},
-    } as KeyboardEvent);
-    closedCardHarness.frames.shift()?.(0);
-    closedCardHarness.setNow(12_000);
-    closedCardHarness.frames.shift()?.(12_000);
-    expect(closedCardHarness.rendered.snapshot?.isAttract).toBe(true);
+    h.startFromAttract();
+    const frame = (ms: number) => {
+      h.setNow(ms);
+      h.frames.shift()?.(ms);
+      return h.rendered.snapshot!;
+    };
+    for (let ms = 50; ms < 15_000; ms += 50) {
+      expect(frame(ms).phase).toBe('playing');
+    }
+    expect(frame(15_000).phase).toBe('caught');
+    expect(h.isProofVisible()).toBe(true);
+    expect(frame(54_999).phase).toBe('caught');
+    expect(frame(55_000).isAttract).toBe(true);
+    expect(h.isProofVisible()).toBe(false);
   } finally {
-    await closedCardHarness.cleanup();
+    await h.cleanup();
   }
 });
 

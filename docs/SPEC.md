@@ -52,7 +52,7 @@
 
 ## 6. Booth UX, 10-Foot Readability & Viral Proof
 - **Zero-Modal Instant Restart:** Pressing `R` resets the full run in `< 50ms` with zero confirmation dialog.
-- **Attract Mode (`> 12s` Idle):** Automatically runs a live AI-controlled demo breach cycling the Top-5 3-letter-initial booth leaderboard.
+- **Attract Mode:** The `12s` idle timeout never interrupts live play. An abandoned round expires at `15s`, then the proof card returns to the AI demo and Top 5 leaderboard after `40s` idle.
 - **10-Foot HUD:** Top bar occupies `>= 12%` viewport height with `>= 48px` timer/score typography and a live `YOU vs #1 BOOTH` pace bar.
 - **End-of-Run Viral Proof Card:** Displays exact delta to the next leaderboard rank (*"Only 420 pts behind #3!"*), a 1-click spoiler-free 5-line emoji **Run-Story Grid** (encoding round clears, grazes, and time), and a dynamically generated **QR Code** (using a tiny zero-dep JS QR encoder) encoding the player's result card URL.
 

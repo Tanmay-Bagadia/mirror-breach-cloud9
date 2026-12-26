@@ -294,6 +294,7 @@ function tick(_rafNowMs: number): void {
     const isExempt =
       heldKeys.size > 0 ||
       proofCard.isSharedResult() ||
+      currentSnap.phase === 'playing' ||
       currentSnap.phase === 'hitstop' ||
       currentSnap.phase === 'rewinding' ||
       currentSnap.phase === 'detonating' ||
