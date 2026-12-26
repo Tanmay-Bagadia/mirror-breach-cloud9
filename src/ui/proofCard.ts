@@ -3,18 +3,15 @@ import { formatSeconds } from '../time';
 import { notifyBoard } from './board';
 import {
   buildResultShareUrl,
-  cleanInitialsInput,
-  computeProjectedRank,
   computeRankDeltaText,
   EMPTY_LEADERBOARD_TEXT,
   formatRunStoryGrid,
-  insertLeaderboardEntry,
-  parseExactInitials,
-  qualifiesForTop5,
+  PERSONAL_BEST_KEPT_MSG,
   resolveShareBaseUrl,
-  saveLeaderboard,
   saveRivalRun,
+  submitSessionScore,
   summarizeRunHistory,
+  type ActiveSession,
   type LeaderboardEntry,
   type SharedResult,
 } from './leaderboard';
@@ -22,6 +19,7 @@ import { DEFAULT_QR_TARGET_PX, drawQrToCanvas } from './qr';
 
 export interface ProofCardCallbacks {
   onRetry: () => void;
+  onNewPlayer?: () => void;
   onLeaderboardUpdated: (seedKey: string, board: LeaderboardEntry[]) => void;
 }
 
@@ -36,15 +34,13 @@ export class ProofCardOverlay {
   private readonly deltaEl: HTMLElement;
   private readonly statsEl: HTMLElement;
   private readonly playNote: HTMLElement;
-  private readonly initialsSection: HTMLElement;
-  private readonly initialsInput: HTMLInputElement;
-  private readonly saveInitialsBtn: HTMLButtonElement;
   private readonly savedNote: HTMLElement;
   private readonly storyBox: HTMLElement;
   private readonly storyPre: HTMLPreElement;
   private readonly copyBtn: HTMLButtonElement;
   private readonly copyLinkBtn: HTMLButtonElement;
   private readonly retryBtn: HTMLButtonElement;
+  private readonly newPlayerBtn: HTMLButtonElement;
   private readonly watchBtn: HTMLButtonElement;
   private readonly qrFrame: HTMLElement;
   private readonly qrCanvas: HTMLCanvasElement;
@@ -57,11 +53,8 @@ export class ProofCardOverlay {
   private isOpen = false;
   private mode: 'closed' | 'run' | 'shared' = 'closed';
   private currentEntry: LeaderboardEntry | null = null;
-  private currentTracks: EngineSnapshot['ghostTracks'] = [];
-  private baseBoard: LeaderboardEntry[] = [];
   private activeBoard: LeaderboardEntry[] = [];
   private storyText = '';
-  private entrySaved = false;
   private copyStoryResetTimer: number | null = null;
   private copyLinkResetTimer: number | null = null;
   private copyGeneration = 0;
@@ -82,23 +75,7 @@ export class ProofCardOverlay {
           <div class="proof-delta">NEW #1 BOOTH RECORD!</div>
           <div class="proof-stats"></div>
           <div class="proof-play-note" hidden></div>
-
-          <div class="proof-initials" hidden>
-            <label class="proof-initials-label" for="proof-initials-input">TOP 5 INITIALS (3 CHARACTERS)</label>
-            <div class="proof-initials-row">
-              <input
-                id="proof-initials-input"
-                class="proof-initials-input"
-                type="text"
-                maxlength="3"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="AAA"
-              />
-              <button type="button" class="proof-btn proof-save-btn">SAVE</button>
-            </div>
-            <div class="proof-saved-note" hidden></div>
-          </div>
+          <div class="proof-saved-note" hidden></div>
 
           <div class="proof-story-box">
             <div class="proof-story-head">
@@ -110,6 +87,7 @@ export class ProofCardOverlay {
 
           <div class="proof-actions">
             <button type="button" class="proof-btn proof-retry-btn">RETRY <kbd>R</kbd></button>
+            <button type="button" class="proof-btn proof-new-player-btn">NEW PLAYER</button>
             <button type="button" class="proof-btn proof-watch-btn" hidden>WATCH LIVE DEMO</button>
           </div>
         </div>
@@ -138,15 +116,13 @@ export class ProofCardOverlay {
     this.statsEl = this.backdrop.querySelector('.proof-stats')!;
     this.playNote = this.backdrop.querySelector('.proof-play-note')!;
     this.playNote.textContent = 'Playing requires a desktop or booth keyboard (WASD / arrows).';
-    this.initialsSection = this.backdrop.querySelector('.proof-initials')!;
-    this.initialsInput = this.backdrop.querySelector('.proof-initials-input')!;
-    this.saveInitialsBtn = this.backdrop.querySelector('.proof-save-btn')!;
     this.savedNote = this.backdrop.querySelector('.proof-saved-note')!;
     this.storyBox = this.backdrop.querySelector('.proof-story-box')!;
     this.storyPre = this.backdrop.querySelector('.proof-story')!;
     this.copyBtn = this.backdrop.querySelector('.proof-copy-btn')!;
     this.copyLinkBtn = this.backdrop.querySelector('.proof-copy-link-btn')!;
     this.retryBtn = this.backdrop.querySelector('.proof-retry-btn')!;
+    this.newPlayerBtn = this.backdrop.querySelector('.proof-new-player-btn')!;
     this.watchBtn = this.backdrop.querySelector('.proof-watch-btn')!;
     this.watchBtn.addEventListener('click', () => this.hide());
     this.qrFrame = this.backdrop.querySelector('.proof-qr-frame')!;
@@ -162,31 +138,6 @@ export class ProofCardOverlay {
       if (this.mode === 'shared') this.syncSharedControls();
     });
 
-    this.initialsInput.addEventListener('input', () => {
-      const upper = cleanInitialsInput(this.initialsInput.value);
-      if (this.initialsInput.value !== upper) {
-        this.initialsInput.value = upper;
-      }
-      if (!this.entrySaved && this.savedNote.dataset.warning === 'true' && upper.length === 3) {
-        this.savedNote.hidden = true;
-        this.savedNote.dataset.warning = 'false';
-      }
-    });
-
-    this.initialsInput.addEventListener('keydown', (event: KeyboardEvent) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        this.commitInitials();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        this.initialsInput.blur();
-      }
-    });
-
-    this.saveInitialsBtn.addEventListener('click', () => {
-      this.commitInitials();
-    });
-
     this.copyBtn.addEventListener('click', () => {
       void this.copyPayload('story');
     });
@@ -198,6 +149,10 @@ export class ProofCardOverlay {
     this.retryBtn.addEventListener('click', () => {
       this.callbacks.onRetry();
     });
+
+    this.newPlayerBtn.addEventListener('click', () => {
+      this.callbacks.onNewPlayer?.();
+    });
   }
 
   isVisible(): boolean {
@@ -208,10 +163,6 @@ export class ProofCardOverlay {
     return this.isOpen && this.mode === 'shared';
   }
 
-  isTypingInitials(): boolean {
-    return this.isOpen && document.activeElement === this.initialsInput;
-  }
-
   showSharedResult(result: SharedResult): void {
     this.mode = 'shared';
     this.isOpen = true;
@@ -220,7 +171,6 @@ export class ProofCardOverlay {
     this.copyLinkBtn.hidden = true;
     this.copyLinkBtn.disabled = true;
     this.qrCanvas.hidden = true;
-    this.entrySaved = true;
     this.currentEntry = null;
     this.card.classList.add('proof-card--shared');
 
@@ -230,44 +180,47 @@ export class ProofCardOverlay {
     this.deltaEl.textContent = 'READ-ONLY SNAPSHOT';
     this.statsEl.textContent = `${result.roundsCleared}/${TOTAL_ROUNDS} ROUNDS  |  ${formatGrazes(result.grazes)}  |  SEED ${result.seedKey}`;
 
-    this.initialsSection.hidden = true;
     this.savedNote.hidden = true;
     this.storyBox.hidden = true;
     this.qrFrame.hidden = true;
     this.boardBox.hidden = true;
+    this.newPlayerBtn.hidden = true;
     this.retryBtn.innerHTML = 'PLAY NOW';
     this.watchBtn.hidden = false;
     this.syncSharedControls();
     this.backdrop.hidden = false;
   }
 
-  show(snapshot: EngineSnapshot, board: readonly LeaderboardEntry[]): void {
+  show(
+    snapshot: EngineSnapshot,
+    board: readonly LeaderboardEntry[],
+    session: ActiveSession | null = null,
+  ): void {
     this.mode = 'run';
     this.isOpen = true;
     this.clearCopyFeedback();
     this.shareUrl = null;
     this.copyLinkBtn.hidden = true;
     this.copyLinkBtn.disabled = true;
-    this.entrySaved = false;
     this.card.classList.remove('proof-card--shared');
     this.watchBtn.hidden = true;
     this.playNote.hidden = true;
     this.retryBtn.hidden = false;
     this.retryBtn.disabled = false;
+    this.newPlayerBtn.hidden = false;
     this.storyBox.hidden = false;
     this.qrFrame.hidden = false;
     this.boardBox.hidden = false;
     this.retryBtn.innerHTML = 'RETRY <kbd>R</kbd>';
-    this.baseBoard = board.map((e) => ({ ...e }));
     this.activeBoard = board.map((e) => ({ ...e }));
-    this.currentTracks = snapshot.ghostTracks;
 
     const fullBreach = snapshot.phase === 'summary';
     const { roundsCleared, grazes } = summarizeRunHistory(snapshot.history);
     const totalTimeS = Math.max(0, snapshot.totalTimeElapsedS);
+    const callsign = session?.callsign ?? 'YOU';
 
     this.currentEntry = {
-      initials: 'YOU',
+      initials: callsign,
       score: Math.round(snapshot.bankedScore),
       fullBreach,
       roundsCleared,
@@ -275,6 +228,7 @@ export class ProofCardOverlay {
       totalTimeS,
       seedKey: snapshot.seedKey,
       timestamp: Date.now(),
+      ...(session ? { sessionId: session.sessionId } : {}),
     };
 
     this.backdrop.dataset.outcome = fullBreach ? 'breach' : 'caught';
@@ -284,10 +238,10 @@ export class ProofCardOverlay {
     this.scoreEl.textContent = `${this.currentEntry.score.toLocaleString('en-US')} PTS`;
     if (this.currentEntry.score === 0 && snapshot.comboMult > 1) {
       this.deltaEl.textContent = `GRAZES BOOST x${snapshot.comboMult} · BANK: SHARD +300 OR CORE → EXIT`;
-    } else if (this.baseBoard.length === 0 && this.currentEntry.score === 0) {
+    } else if (board.length === 0 && this.currentEntry.score === 0) {
       this.deltaEl.textContent = 'GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1';
     } else {
-      this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, this.baseBoard);
+      this.deltaEl.textContent = computeRankDeltaText(this.currentEntry, board);
     }
     this.statsEl.textContent = `${roundsCleared}/4 ROUNDS  |  ${formatGrazes(grazes)}  |  ${formatSeconds(totalTimeS, true)}s elapsed  |  SEED ${snapshot.seedKey}`;
 
@@ -322,17 +276,51 @@ export class ProofCardOverlay {
     this.copyBtn.textContent = 'COPY';
     this.copyBtn.dataset.copied = 'false';
 
-    const qualified = qualifiesForTop5(this.currentEntry, this.baseBoard);
-    this.initialsSection.hidden = !qualified;
     this.savedNote.hidden = true;
     this.savedNote.dataset.warning = 'false';
-    this.saveInitialsBtn.disabled = false;
-    this.initialsInput.disabled = false;
-    this.initialsInput.value = '';
-    if (qualified) {
-      const rank = computeProjectedRank(this.currentEntry, this.baseBoard);
-      const label = this.initialsSection.querySelector('.proof-initials-label');
-      if (label) label.textContent = `RANK #${rank} — 3 CHARACTERS (A–Z, 0–9)`;
+    let highlightCallsign: string | null = null;
+    if (session) {
+      const result = submitSessionScore(session, this.currentEntry, this.activeBoard);
+      this.activeBoard = result.board;
+      if (result.persisted && (result.status === 'saved_new' || result.status === 'saved_pb')) {
+        if (result.isNewLeader) {
+          saveRivalRun(session.seedKey, {
+            initials: session.callsign,
+            score: result.entry.score,
+            tracks: snapshot.ghostTracks,
+          });
+        }
+        notifyBoard(session.seedKey);
+      }
+
+      if (result.status === 'saved_new') {
+        highlightCallsign = session.callsign;
+        this.savedNote.textContent = result.persisted
+          ? `AUTO-SAVED ${session.callsign} AS #${result.rank}`
+          : `${session.callsign} — Session only.`;
+        this.savedNote.dataset.warning = result.persisted ? 'false' : 'true';
+        this.savedNote.hidden = false;
+      } else if (result.status === 'saved_pb') {
+        highlightCallsign = session.callsign;
+        this.savedNote.textContent = result.persisted
+          ? `NEW PERSONAL BEST — ${session.callsign} #${result.rank}`
+          : `${session.callsign} — Session only.`;
+        this.savedNote.dataset.warning = result.persisted ? 'false' : 'true';
+        this.savedNote.hidden = false;
+      } else if (result.status === 'kept_pb') {
+        highlightCallsign = session.callsign;
+        this.savedNote.textContent = `${PERSONAL_BEST_KEPT_MSG} · ${session.callsign} #${result.rank} (${result.entry.score.toLocaleString('en-US')} PTS)`;
+        this.savedNote.dataset.warning = 'false';
+        this.savedNote.hidden = false;
+      } else if (result.status === 'not_top5') {
+        this.savedNote.textContent = `${session.callsign} — RUN COMPLETE (NOT TOP 5)`;
+        this.savedNote.dataset.warning = 'false';
+        this.savedNote.hidden = false;
+      }
+
+      if (result.status === 'saved_new' || result.status === 'saved_pb') {
+        this.callbacks.onLeaderboardUpdated(session.seedKey, result.board);
+      }
     }
 
     const configuredBase = (import.meta as { env?: Record<string, string | undefined> }).env
@@ -358,9 +346,8 @@ export class ProofCardOverlay {
       }
     }
 
-    this.renderBoard(this.activeBoard, null);
+    this.renderBoard(this.activeBoard, highlightCallsign);
     this.backdrop.hidden = false;
-    if (qualified) this.initialsInput.focus();
   }
 
   hide(): void {
@@ -373,7 +360,6 @@ export class ProofCardOverlay {
     this.copyLinkBtn.disabled = true;
     this.qrCanvas.hidden = true;
     this.backdrop.hidden = true;
-    this.initialsInput.blur();
   }
 
   private syncSharedControls(): void {
@@ -381,53 +367,6 @@ export class ProofCardOverlay {
     this.playNote.hidden = !restricted;
     this.retryBtn.hidden = restricted;
     this.retryBtn.disabled = restricted;
-  }
-
-  private commitInitials(): void {
-    if (!this.currentEntry || this.entrySaved) return;
-    const initials = parseExactInitials(this.initialsInput.value);
-    if (!initials) {
-      this.initialsInput.value = cleanInitialsInput(this.initialsInput.value);
-      this.savedNote.textContent = 'Enter 3 characters (A-Z, 0-9).';
-      this.savedNote.dataset.warning = 'true';
-      this.savedNote.hidden = false;
-      this.initialsInput.focus();
-      return;
-    }
-
-    // Keep the exact preview timestamp so tie-break placement matches the projected rank.
-    const savedEntry: LeaderboardEntry = {
-      ...this.currentEntry,
-      initials,
-    };
-    const nextBoard = insertLeaderboardEntry(this.baseBoard, savedEntry);
-    const persisted = saveLeaderboard(savedEntry.seedKey, nextBoard);
-    if (persisted && nextBoard[0] === savedEntry) {
-      saveRivalRun(savedEntry.seedKey, {
-        initials,
-        score: savedEntry.score,
-        tracks: this.currentTracks,
-      });
-    }
-    this.activeBoard = nextBoard;
-    this.entrySaved = true;
-
-    this.initialsInput.value = initials;
-    this.initialsInput.disabled = true;
-    this.initialsInput.blur();
-    this.saveInitialsBtn.disabled = true;
-    if (persisted) {
-      notifyBoard(savedEntry.seedKey);
-      this.savedNote.textContent = `SAVED ${initials} TO ${savedEntry.seedKey}`;
-      this.savedNote.dataset.warning = 'false';
-    } else {
-      this.savedNote.textContent = `${initials} — Session only.`;
-      this.savedNote.dataset.warning = 'true';
-    }
-    this.savedNote.hidden = false;
-
-    this.renderBoard(nextBoard, savedEntry.timestamp);
-    this.callbacks.onLeaderboardUpdated(savedEntry.seedKey, nextBoard);
   }
 
   private clearCopyFeedback(): void {
@@ -498,7 +437,7 @@ export class ProofCardOverlay {
     else this.copyLinkResetTimer = reset;
   }
 
-  private renderBoard(board: readonly LeaderboardEntry[], highlightTs: number | null): void {
+  private renderBoard(board: readonly LeaderboardEntry[], highlightCallsign: string | null): void {
     this.boardList.innerHTML = '';
     if (board.length === 0) {
       const empty = document.createElement('li');
@@ -510,7 +449,7 @@ export class ProofCardOverlay {
     for (let i = 0; i < board.length; i++) {
       const entry = board[i]!;
       const li = document.createElement('li');
-      const isHighlight = highlightTs !== null && entry.timestamp === highlightTs;
+      const isHighlight = highlightCallsign !== null && entry.initials === highlightCallsign;
       li.className = isHighlight ? 'proof-lb-row is-you' : i === 0 ? 'proof-lb-row is-first' : 'proof-lb-row';
 
       const rank = document.createElement('span');

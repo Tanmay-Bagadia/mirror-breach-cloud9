@@ -12,11 +12,13 @@ import { watchDevicePixelRatio } from './render/bootstrap';
 import { HitStopController } from './render/effects';
 import { CanvasRenderer } from './render/renderer';
 import { InactivityTracker, maybeRefreshAttractSeed, PROOF_IDLE_MS } from './ui/booth';
+import { CheckInOverlay } from './ui/checkIn';
 import { HudOverlay } from './ui/hud';
 import {
   loadLeaderboard,
   loadRivalRun,
   parseSharedResult,
+  type ActiveSession,
   type LeaderboardEntry,
 } from './ui/leaderboard';
 import { ProofCardOverlay } from './ui/proofCard';
@@ -74,18 +76,86 @@ function syncLeaderboard(seedKey: string): void {
 const heldKeys = new Set<string>();
 const gamepad = new GamepadInput();
 let dashQueued = false;
+let activeSession: ActiveSession | null = null;
+const inMemoryClaimedBySeed = new Map<string, Set<string>>();
 const idle = new InactivityTracker(ATTRACT_IDLE_S * 1000, performance.now());
 let lastWallMs = performance.now();
+
+function getExtraClaimed(seedKey: string): Set<string> {
+  let set = inMemoryClaimedBySeed.get(seedKey);
+  if (!set) {
+    set = new Set<string>();
+    inMemoryClaimedBySeed.set(seedKey, set);
+  }
+  return set;
+}
+
+function recordClaimed(seedKey: string, callsign: string): void {
+  getExtraClaimed(seedKey).add(callsign);
+}
+
+function clearActiveSession(): void {
+  activeSession = null;
+}
+
+function updateHud(snap: EngineSnapshot): void {
+  hud.update(
+    snap,
+    currentBoard,
+    sound.isMuted(),
+    proofCard.isSharedResult(),
+    gamepad.connected,
+    activeSession?.callsign ?? null,
+  );
+}
+
+function returnToAttract(wallNowMs: number): void {
+  const seedKey = getHourlySeedKey();
+  proofCard.hide();
+  checkIn.hide();
+  clearActiveSession();
+  sim.startAttractMode(seedKey);
+  hitStop.reset(1);
+  renderer.resetEffects();
+  sound.resetRunState();
+  const snap = sim.getSnapshot();
+  syncLeaderboard(snap.seedKey);
+  lastPhase = snap.phase;
+  clearInput();
+  idle.reset(wallNowMs);
+  updateHud(snap);
+}
+
+const checkIn = new CheckInOverlay(stageRoot, {
+  onConfirm: (session) => {
+    sound.unlock();
+    activeSession = session;
+    recordClaimed(session.seedKey, session.callsign);
+    instantRestart();
+  },
+  onCancel: () => {
+    returnToAttract(performance.now());
+  },
+});
 
 const proofCard = new ProofCardOverlay(stageRoot, {
   onRetry: () => {
     if (restrictedPointerMedia.matches && proofCard.isSharedResult()) return;
+    if (!activeSession || proofCard.isSharedResult()) {
+      openCheckIn();
+      return;
+    }
     instantRestart();
+  },
+  onNewPlayer: () => {
+    if (restrictedPointerMedia.matches || proofCard.isSharedResult()) return;
+    clearActiveSession();
+    openCheckIn();
   },
   onLeaderboardUpdated: (seedKey, board) => {
     currentSeedKey = seedKey;
     currentBoard = board;
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
+    updateHud(sim.getSnapshot());
   },
 });
 
@@ -93,12 +163,12 @@ const hud = new HudOverlay(hudRoot, stageRoot, {
   onToggleMute: () => {
     sound.unlock();
     sound.toggleMute();
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
+    updateHud(sim.getSnapshot());
   },
   onStartFromAttract: () => {
     sound.unlock();
     if (!restrictedPointerMedia.matches && !proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
-      instantRestart();
+      openCheckIn();
     }
   },
 });
@@ -129,9 +199,26 @@ function readPlayerInput(): InputState {
   return { moveX, moveY, dash: dashQueued };
 }
 
-function instantRestart(): void {
-  proofCard.hide();
+function openCheckIn(): void {
+  if (restrictedPointerMedia.matches || proofCard.isSharedResult()) return;
   const seedKey = getHourlySeedKey();
+  syncLeaderboard(seedKey);
+  proofCard.hide();
+  clearActiveSession();
+  clearInput();
+  idle.reset(performance.now());
+  checkIn.open(seedKey, getExtraClaimed(seedKey));
+  updateHud(sim.getSnapshot());
+}
+
+function instantRestart(): void {
+  const seedKey = getHourlySeedKey();
+  if (!activeSession || activeSession.seedKey !== seedKey) {
+    openCheckIn();
+    return;
+  }
+  proofCard.hide();
+  checkIn.hide();
   sim.startRun(seedKey, loadRivalRun(seedKey) ?? undefined);
   hitStop.reset(1);
   renderer.resetEffects();
@@ -139,17 +226,16 @@ function instantRestart(): void {
   const snap = sim.getSnapshot();
   syncLeaderboard(snap.seedKey);
   lastPhase = snap.phase;
-  heldKeys.clear();
-  dashQueued = false;
+  clearInput();
   idle.reset(performance.now());
-  hud.update(snap, currentBoard, sound.isMuted(), proofCard.isSharedResult());
+  updateHud(snap);
 }
 
 window.addEventListener('keydown', (event: KeyboardEvent) => {
   sound.unlock();
   idle.touch(performance.now());
 
-  if (proofCard.isTypingInitials()) {
+  if (checkIn.isVisible()) {
     return;
   }
   const target = event.target as HTMLElement | null;
@@ -163,7 +249,8 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
     target?.matches?.('button')
   ) {
     target.blur();
-    instantRestart();
+    if (sim.getSnapshot().isAttract) openCheckIn();
+    else instantRestart();
     return;
   }
   if (MOVEMENT_CODES.has(event.code) && target?.matches?.('button') && sim.getSnapshot().phase === 'playing') {
@@ -181,7 +268,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 
   if (event.code === 'KeyM' && !event.repeat) {
     sound.toggleMute();
-    hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
+    updateHud(sim.getSnapshot());
     return;
   }
 
@@ -193,23 +280,24 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
       !event.altKey &&
       (event.code === 'KeyR' || event.code === 'Enter' || event.code === 'Space')
     ) {
-      instantRestart();
+      event.preventDefault();
+      openCheckIn();
     }
     return;
   }
 
   if (event.code === 'KeyR' && !event.repeat) {
-    instantRestart();
+    event.preventDefault();
+    if (sim.getSnapshot().isAttract) openCheckIn();
+    else instantRestart();
     return;
   }
 
   const snap = sim.getSnapshot();
   if (snap.isAttract) {
     if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      instantRestart();
-      if (MOVEMENT_CODES.has(event.code)) {
-        heldKeys.add(event.code);
-      }
+      event.preventDefault();
+      openCheckIn();
       return;
     }
   }
@@ -244,11 +332,6 @@ stageRoot.addEventListener('input', () => {
   idle.touch(performance.now());
 });
 
-stageRoot.addEventListener('focusout', (event: FocusEvent) => {
-  const target = event.target as (EventTarget & { matches?: (selectors: string) => boolean }) | null;
-  if (target?.matches?.('.proof-initials-input')) idle.touch(performance.now());
-});
-
 stageRoot.addEventListener('pointerdown', () => {
   idle.touch(performance.now());
 });
@@ -261,7 +344,7 @@ canvas.addEventListener('pointerdown', () => {
   sound.unlock();
   idle.touch(performance.now());
   if (!restrictedPointerMedia.matches && !proofCard.isSharedResult() && sim.getSnapshot().isAttract) {
-    instantRestart();
+    openCheckIn();
   }
 });
 
@@ -277,30 +360,55 @@ function tick(_rafNowMs: number): void {
 
   let currentSnap = sim.getSnapshot();
   gamepad.poll();
-  if (
-    !restrictedPointerMedia.matches && !proofCard.isSharedResult() &&
-    (gamepad.reset || (!proofCard.isTypingInitials() && (gamepad.moveX || gamepad.moveY || gamepad.dash)))
-  ) {
-    const focused = document.activeElement as HTMLElement | null;
-    if (focused?.matches('button') && (currentSnap.phase === 'playing' || currentSnap.isAttract || gamepad.reset)) {
-      focused.blur();
-    }
-    if (gamepad.reset || currentSnap.isAttract) {
-      sound.unlock();
-      instantRestart();
-      currentSnap = sim.getSnapshot();
-    } else if (currentSnap.phase === 'playing') {
-      idle.touch(wallNowMs);
-      if (gamepad.dash) dashQueued = true;
+  if (!restrictedPointerMedia.matches && !proofCard.isSharedResult()) {
+    if (checkIn.isVisible()) {
+      if (gamepad.dash || gamepad.reset) {
+        sound.unlock();
+        checkIn.submitFromExternal();
+        currentSnap = sim.getSnapshot();
+      }
+    } else if (gamepad.reset || gamepad.moveX || gamepad.moveY || gamepad.dash) {
+      const focused = document.activeElement as HTMLElement | null;
+      if (focused?.matches('button') && (currentSnap.phase === 'playing' || currentSnap.isAttract || gamepad.reset)) {
+        focused.blur();
+      }
+      if (currentSnap.isAttract) {
+        sound.unlock();
+        openCheckIn();
+        currentSnap = sim.getSnapshot();
+      } else if (gamepad.reset) {
+        sound.unlock();
+        instantRestart();
+        currentSnap = sim.getSnapshot();
+      } else if (currentSnap.phase === 'playing') {
+        idle.touch(wallNowMs);
+        if (gamepad.dash) dashQueued = true;
+      }
     }
   }
   const prevSeedKey = currentSnap.seedKey;
-  currentSnap = maybeRefreshAttractSeed(sim, currentSnap, getHourlySeedKey());
+  const liveSeedKey = getHourlySeedKey();
+  currentSnap = maybeRefreshAttractSeed(sim, currentSnap, liveSeedKey);
   if (currentSnap.seedKey !== prevSeedKey) {
     hitStop.reset(1);
     renderer.resetEffects();
     sound.resetRunState();
     syncLeaderboard(currentSnap.seedKey);
+    if (checkIn.isVisible()) {
+      checkIn.updateSeed(currentSnap.seedKey, getExtraClaimed(currentSnap.seedKey));
+    }
+  }
+
+  if (activeSession && activeSession.seedKey !== liveSeedKey) {
+    const isEnded = currentSnap.phase === 'caught' || currentSnap.phase === 'summary';
+    if (isEnded || currentSnap.isAttract) {
+      clearActiveSession();
+    }
+  }
+
+  if (checkIn.isVisible() && idle.isExpired(wallNowMs, false, PROOF_IDLE_MS)) {
+    returnToAttract(wallNowMs);
+    currentSnap = sim.getSnapshot();
   }
 
   if (!currentSnap.isAttract) {
@@ -312,16 +420,8 @@ function tick(_rafNowMs: number): void {
       currentSnap.phase === 'rewinding' ||
       currentSnap.phase === 'detonating';
     if (idle.isExpired(wallNowMs, isExempt, runCard ? PROOF_IDLE_MS : undefined)) {
-      const seedKey = getHourlySeedKey();
-      proofCard.hide();
-      sim.startAttractMode(seedKey);
-      hitStop.reset(1);
-      renderer.resetEffects();
-      sound.resetRunState();
+      returnToAttract(wallNowMs);
       currentSnap = sim.getSnapshot();
-      syncLeaderboard(currentSnap.seedKey);
-      lastPhase = currentSnap.phase;
-      idle.reset(wallNowMs);
     }
   }
 
@@ -350,7 +450,7 @@ function tick(_rafNowMs: number): void {
   if (!proofCard.isSharedResult()) {
     const isEndPhase = nextSnap.phase === 'summary' || nextSnap.phase === 'caught';
     if (isEndPhase && lastPhase !== nextSnap.phase) {
-      proofCard.show(nextSnap, currentBoard);
+      proofCard.show(nextSnap, currentBoard, activeSession);
       idle.reset(wallNowMs);
     } else if (!isEndPhase && proofCard.isVisible()) {
       proofCard.hide();
@@ -363,7 +463,7 @@ function tick(_rafNowMs: number): void {
     handleResize();
   }
   renderer.render(nextSnap, nextSnap.renderAlpha, unscaledDtS);
-  hud.update(nextSnap, currentBoard, sound.isMuted(), proofCard.isSharedResult(), gamepad.connected);
+  updateHud(nextSnap);
 
   requestAnimationFrame(tick);
 }
@@ -371,7 +471,7 @@ function tick(_rafNowMs: number): void {
 if (initialSharedResult) {
   proofCard.showSharedResult(initialSharedResult);
 }
-hud.update(sim.getSnapshot(), currentBoard, sound.isMuted(), proofCard.isSharedResult());
+updateHud(sim.getSnapshot());
 handleResize();
 window.addEventListener('resize', handleResize);
 watchDevicePixelRatio(handleResize);

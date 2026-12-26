@@ -23,6 +23,7 @@ import {
   type StorageLike,
 } from '../src/ui/leaderboard';
 import { InactivityTracker } from '../src/ui/booth';
+import { CheckInOverlay } from '../src/ui/checkIn';
 import { HudOverlay } from '../src/ui/hud';
 import { ProofCardOverlay } from '../src/ui/proofCard';
 import { computePenalty, drawQrToCanvas, encodeQrMatrix } from '../src/ui/qr';
@@ -1155,7 +1156,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onRetry: () => {},
         onLeaderboardUpdated: () => {},
       });
-      card.show(makeSnapshot({ bankedScore: 4320 }), []);
+      card.show(makeSnapshot({ bankedScore: 4320 }), [], { sessionId: 's1', callsign: 'AB1', seedKey: '2026-12-25-09' });
       const linkButton = dom.byClass.get('.proof-copy-link-btn');
       expect(linkButton).toBeDefined();
       if (!linkButton) return;
@@ -1172,9 +1173,6 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(writes).toEqual([expectedUrl]);
       expect(linkButton.textContent).toBe('COPIED');
 
-      const input = dom.byClass.get('.proof-initials-input')!;
-      input.value = 'AB1';
-      dom.byClass.get('.proof-save-btn')!.dispatch('click');
       linkButton.dispatch('click');
       await Promise.resolve();
       await Promise.resolve();
@@ -1471,7 +1469,6 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onLeaderboardUpdated: () => {},
       });
       card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 1 }), []);
-      expect(card.isTypingInitials()).toBe(false);
       expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1');
       card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 3 }), []);
       expect(dom.byClass.get('.proof-delta')?.textContent).toContain('GRAZES BOOST x3');
@@ -1483,7 +1480,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     }
   });
 
-  it('requires 3 initials, handles Escape/failed storage, and displays timeout/R4 copy accurately', () => {
+  it('validates check-in callsigns, auto-saves sessions with PB dedup, and displays timeout/R4 copy accurately', () => {
     const dom = makeFakeDom();
     const prevDoc = (globalThis as { document?: unknown }).document;
     const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
@@ -1502,20 +1499,25 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       const topRoot = dom.makeEl('div');
       const stageRoot = dom.makeEl('div');
       let updates = 0;
+      let newPlayerClicks = 0;
       const card = new ProofCardOverlay(stageRoot as unknown as HTMLElement, {
         onRetry: () => {},
-        onLeaderboardUpdated: () => {
-          updates += 1;
-        },
+        onNewPlayer: () => { newPlayerClicks += 1; },
+        onLeaderboardUpdated: () => { updates += 1; },
+      });
+      const confirmed: Array<{ sessionId: string; callsign: string; seedKey: string }> = [];
+      let cancelled = 0;
+      const checkIn = new CheckInOverlay(stageRoot as unknown as HTMLElement, {
+        onConfirm: (session) => { confirmed.push(session); },
+        onCancel: () => { cancelled += 1; },
       });
       const board = makeFixtureBoard('2026-12-25-09');
-      const input = dom.byClass.get('.proof-initials-input')!;
-      const saveBtn = dom.byClass.get('.proof-save-btn')!;
+      const checkInInput = dom.byClass.get('.checkin-input')!;
+      const checkInError = dom.byClass.get('.checkin-error')!;
       const note = dom.byClass.get('.proof-saved-note')!;
       const outcome = dom.byClass.get('.proof-outcome')!;
       const stats = dom.byClass.get('.proof-stats')!;
       const story = dom.byClass.get('.proof-story')!;
-      const delta = dom.byClass.get('.proof-delta')!;
       const layout = dom.byClass.get('.proof-card')!;
 
       // Timeout outcome and story use the engine's actual end reason.
@@ -1538,42 +1540,46 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(layout.classList.contains('proof-card--shared')).toBe(false);
       expect(stats.textContent).toContain('2 GRAZES  |');
 
-      // Empty and partial initials rejected on both Enter and button click with retained focus.
-      for (const bad of ['', '!', 'A', 'AL']) {
-        input.value = bad;
-        input.dispatch('keydown', { key: 'Enter' });
-        expect(updates).toBe(0);
-        expect(note.hidden).toBe(false);
-        expect(note.dataset.warning).toBe('true');
-        expect(dom.getActive()).toBe(input);
+      // Check-in validates length, blocklist, and taken callsigns; Escape cancels cleanly.
+      saveLeaderboard('2026-12-25-09', board, mem);
+      checkIn.open('2026-12-25-09');
+      expect(checkIn.isTyping()).toBe(true);
+      checkInInput.value = 'A';
+      checkInInput.dispatch('keydown', { key: 'Enter' });
+      expect(confirmed).toHaveLength(0);
+      expect(checkInError.hidden).toBe(false);
+      checkInInput.value = 'AAA';
+      checkInInput.dispatch('keydown', { key: 'Enter' });
+      expect(checkInError.textContent).toContain('TAKEN');
+      checkInInput.value = 'FCK';
+      checkInInput.dispatch('keydown', { key: 'Enter' });
+      expect(checkInError.textContent).toContain('BLOCKED');
+      checkInInput.dispatch('keydown', { key: 'Escape' });
+      expect(cancelled).toBe(1);
 
-        saveBtn.dispatch('click');
-        expect(updates).toBe(0);
-        expect(dom.getActive()).toBe(input);
-      }
-
-      // Escape dismisses focus without saving.
-      input.value = 'RM9';
-      input.dispatch('keydown', { key: 'Escape' });
-      expect(updates).toBe(0);
-      expect(dom.getActive()).toBeNull();
+      // Empty Space/Enter triggers 1-tap auto-assigned P01.
+      checkIn.open('2026-12-25-09');
+      checkInInput.value = '';
+      checkInInput.dispatch('keydown', { key: ' ', code: 'Space' });
+      expect(confirmed).toHaveLength(1);
+      expect(confirmed[0]?.callsign).toBe('P01');
 
       // Failed storage write preserves in-memory board and shows "Session only."
       failWrites = true;
-      input.value = 'rm9';
-      input.dispatch('keydown', { key: 'Enter' });
+      const session = { sessionId: 'sess-rm9', callsign: 'RM9', seedKey: '2026-12-25-09' };
+      card.show(makeSnapshot({ phase: 'summary', bankedScore: 15000 }), board, session);
       expect(updates).toBe(1);
-      expect(input.value).toBe('RM9');
-      expect(input.disabled).toBe(true);
       expect(note.textContent).toContain('Session only.');
-      expect(dom.getActive()).toBeNull();
+      expect(note.dataset.warning).toBe('true');
 
-      // Successful write reports durable save (full breach requires all 4 rounds cleared).
+      // Successful write auto-saves, upgrades PB on higher score, keeps PB on lower score.
       failWrites = false;
+      const ab1 = { sessionId: 'sess-ab1', callsign: 'AB1', seedKey: '2026-12-25-09' };
       card.show(
         makeSnapshot({
           phase: 'summary',
           round: 4,
+          bankedScore: 16000,
           bannerText: 'FULL BREACH — ×2 BONUS',
           history: [1, 2, 3, 4].map((r) => ({
             round: r as 1 | 2 | 3 | 4,
@@ -1581,19 +1587,26 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
             secondsRemaining: 8,
             grazes: 1,
             shardsCollected: 0,
-            bankedScore: 3750,
+            bankedScore: 4000,
           })),
         }),
         board,
+        ab1,
       );
       expect(outcome.textContent).toBe('FULL BREACH x2');
-      input.value = 'ab1';
-      saveBtn.dispatch('click');
       expect(updates).toBe(2);
-      expect(note.textContent).toContain('SAVED AB1 TO 2026-12-25-09');
+      expect(note.textContent).toContain('AUTO-SAVED AB1 AS #1');
       expect(loadLeaderboard('2026-12-25-09', mem)[0]?.initials).toBe('AB1');
 
-      // HUD keeps the Attract hook in the reserved strip and the controls below the playfield.
+      const withAb1 = loadLeaderboard('2026-12-25-09', mem);
+      card.show(makeSnapshot({ phase: 'caught', bankedScore: 2000 }), withAb1, ab1);
+      expect(note.textContent).toContain('PERSONAL BEST KEPT');
+      expect(loadLeaderboard('2026-12-25-09', mem)[0]?.score).toBe(16000);
+
+      dom.byClass.get('.proof-new-player-btn')!.dispatch('click');
+      expect(newPlayerClicks).toBe(1);
+
+      // HUD keeps the Attract hook in the reserved strip and displays AGENT: XXX during player runs.
       const hud = new HudOverlay(topRoot as unknown as HTMLElement, stageRoot as unknown as HTMLElement, {
         onToggleMute: () => {},
         onStartFromAttract: () => {},
@@ -1656,14 +1669,12 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(paceLabel.textContent).toContain('2,400');
 
       const proofBoardList = dom.byClass.get('.proof-board-list')!;
-      const initialsLabel = dom.byClass.get('.proof-initials-label')!;
       card.show(makeSnapshot({ phase: 'summary', bankedScore: 500 }), []);
       expect(proofBoardList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
-      expect(initialsLabel.textContent).toContain('RANK #1');
-      expect(card.isTypingInitials()).toBe(true);
-      input.value = 'r';
-      input.dispatch('input');
-      expect(input.value).toBe('R');
+      expect(dom.byClass.get('.hud-agent-tag')?.hidden).toBe(true);
+      hud.update(makeSnapshot({ phase: 'playing', bankedScore: 2400 }), [], false, false, false, 'ACE');
+      expect(dom.byClass.get('.hud-agent-tag')?.hidden).toBe(false);
+      expect(dom.byClass.get('.hud-agent-tag')?.textContent).toBe('AGENT: ACE');
 
       // Dash cooldown gauge reflects active dash and cooldown charge progress.
       const dashFill = dom.byClass.get('.hud-dash-fill')!;
@@ -1720,13 +1731,11 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
           bankedScore: 3750,
         })),
         ghostTracks: tracks,
-      }), []);
-      dom.byClass.get('.proof-initials-input')!.value = 'ACE';
-      dom.byClass.get('.proof-save-btn')!.dispatch('click');
+      }), [], { sessionId: 'sess-ace', callsign: 'ACE', seedKey: '2026-12-25-09' });
 
       expect(storage.getItem('mirror-breach:lb:2026-12-25-09')).not.toBeNull();
       expect(rivalWrites).toBe(1);
-      expect(dom.byClass.get('.proof-saved-note')?.textContent).toContain('SAVED ACE');
+      expect(dom.byClass.get('.proof-saved-note')?.textContent).toContain('AUTO-SAVED ACE AS #1');
     } finally {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;

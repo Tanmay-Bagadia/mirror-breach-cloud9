@@ -20,7 +20,12 @@ async function setupHarness(options: {
   let retry: (() => void) | undefined;
   let sharedResult = false;
   let proofVisible = false;
-  let typingInitials = false;
+  let checkInVisible = false;
+  let onCheckInConfirm: ((session: { sessionId: string; callsign: string; seedKey: string }) => void) | undefined;
+  let onCheckInCancel: (() => void) | undefined;
+  let onNewPlayer: (() => void) | undefined;
+  let submitCheckInExternalCalls = 0;
+  let lastHudCallsign: string | null = null;
   const audioCalls = { toggles: 0, resets: 0 };
   const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
   const documentListeners = new Map<string, () => void>();
@@ -149,15 +154,44 @@ async function setupHarness(options: {
       constructor(_topRoot: unknown, _stageRoot: unknown, callbacks: { onStartFromAttract: () => void }) {
         startFromAttract = callbacks.onStartFromAttract;
       }
-      update(): void {}
+      update(_s: unknown, _b: unknown, _m: unknown, _sh: unknown, _gp: unknown, callsign: string | null = null): void {
+        lastHudCallsign = callsign;
+      }
+    },
+  }));
+  vi.doMock('../src/ui/checkIn', () => ({
+    CheckInOverlay: class {
+      constructor(_stageRoot: unknown, callbacks: {
+        onConfirm: (session: { sessionId: string; callsign: string; seedKey: string }) => void;
+        onCancel: () => void;
+      }) {
+        onCheckInConfirm = callbacks.onConfirm;
+        onCheckInCancel = callbacks.onCancel;
+      }
+      open(): void { checkInVisible = true; }
+      updateSeed(): void {}
+      hide(): void { checkInVisible = false; }
+      isVisible(): boolean { return checkInVisible; }
+      isTyping(): boolean { return checkInVisible; }
+      submitFromExternal(): boolean {
+        if (!checkInVisible) return false;
+        submitCheckInExternalCalls += 1;
+        checkInVisible = false;
+        onCheckInConfirm?.({
+          sessionId: 'sess-pad',
+          callsign: 'P01',
+          seedKey: rendered.snapshot?.seedKey ?? getUtcHourKey(),
+        });
+        return true;
+      }
     },
   }));
   vi.doMock('../src/ui/proofCard', () => ({
     ProofCardOverlay: class {
-      constructor(_stageRoot: unknown, callbacks: { onRetry: () => void }) {
+      constructor(_stageRoot: unknown, callbacks: { onRetry: () => void; onNewPlayer?: () => void }) {
         retry = callbacks.onRetry;
+        onNewPlayer = callbacks.onNewPlayer;
       }
-      isTypingInitials(): boolean { return typingInitials; }
       isSharedResult(): boolean { return sharedResult; }
       isVisible(): boolean { return proofVisible || sharedResult; }
       hide(): void { sharedResult = false; proofVisible = false; }
@@ -165,6 +199,11 @@ async function setupHarness(options: {
       showSharedResult(): void { sharedResult = true; }
     },
   }));
+
+  function getUtcHourKey(): string {
+    const d = new Date();
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCHours()).padStart(2, '0')}`;
+  }
 
   const cleanup = async (): Promise<void> => {
     nowSpy.mockRestore();
@@ -178,6 +217,7 @@ async function setupHarness(options: {
       '../src/render/bootstrap',
       '../src/render/effects',
       '../src/render/renderer',
+      '../src/ui/checkIn',
       '../src/ui/hud',
       '../src/ui/proofCard',
     ]) {
@@ -213,11 +253,22 @@ async function setupHarness(options: {
     rendered,
     resizeCalls,
     setSharedResult: (value: boolean) => { sharedResult = value; },
-    setTypingInitials: (value: boolean) => { typingInitials = value; },
     setProofVisible: (value: boolean) => { proofVisible = value; },
     setNow: (value: number) => { nowMs = value; },
     audioCalls,
     isProofVisible: () => proofVisible,
+    isCheckInVisible: () => checkInVisible,
+    confirmCheckIn: (callsign = 'ACE', seedKey?: string) => {
+      checkInVisible = false;
+      onCheckInConfirm?.({ sessionId: `sess-${callsign}`, callsign, seedKey: seedKey ?? getUtcHourKey() });
+    },
+    cancelCheckIn: () => {
+      checkInVisible = false;
+      onCheckInCancel?.();
+    },
+    clickNewPlayer: () => onNewPlayer?.(),
+    getSubmitCheckInExternalCalls: () => submitCheckInExternalCalls,
+    getLastHudCallsign: () => lastHudCallsign,
     stageListeners,
     startFromAttract: () => startFromAttract?.(),
     windowListeners,
@@ -249,6 +300,8 @@ it('releases audio focus on movement so the next Space dashes', async () => {
       code, target, preventDefault() {},
     } as unknown as KeyboardEvent);
     press('Space');
+    expect(h.isCheckInVisible()).toBe(true);
+    h.confirmCheckIn('ACE');
     press('ArrowRight', button);
     expect(button.blur).toHaveBeenCalledOnce();
     press('Space');
@@ -256,16 +309,22 @@ it('releases audio focus on movement so the next Space dashes', async () => {
     h.frames.shift()?.(16);
     expect(h.rendered.snapshot?.isDashing).toBe(true);
     expect(h.rendered.snapshot!.playerPos.x).toBeGreaterThan(110);
+    expect(h.getLastHudCallsign()).toBe('ACE');
   } finally {
     await h.cleanup();
   }
 });
 
-it.each([0, 5, 7])('starts on pad button %i without dashing until a fresh press', async (button) => {
+it.each([0, 5, 7])('opens check-in and starts on pad button %i without dashing until a fresh press', async (button) => {
   const h = await setupHarness();
   try {
     await import('../src/main');
+    const attract = h.padFrame([], [button]);
+    expect(attract.isAttract).toBe(true);
+    expect(h.isCheckInVisible()).toBe(true);
+    h.padFrame([]);
     const start = h.padFrame([], [button]);
+    expect(h.getSubmitCheckInExternalCalls()).toBe(1);
     expect(start).toMatchObject({ round: 1, ghosts: [], isAttract: false, isDashing: false });
     expect(h.padFrame([], [button]).isDashing).toBe(false);
     h.padFrame([]);
@@ -278,28 +337,36 @@ it.each([0, 5, 7])('starts on pad button %i without dashing until a fresh press'
   }
 });
 
-it.each([3, 9])('resets only on a rising edge of pad button %i', async (button) => {
+it.each([3, 9])('resets only on a rising edge of pad button %i keeping the active session', async (button) => {
   const h = await setupHarness();
   try {
     await import('../src/main');
     h.padFrame([], [0]);
+    expect(h.isCheckInVisible()).toBe(true);
     h.padFrame([]);
     h.padFrame([], [button]);
+    expect(h.audioCalls.resets).toBe(1);
+    expect(h.getLastHudCallsign()).toBe('P01');
+    h.padFrame([], [button]);
+    expect(h.audioCalls.resets).toBe(1);
+    h.padFrame([]);
     h.padFrame([], [button]);
     expect(h.audioCalls.resets).toBe(2);
-    h.padFrame([]);
-    h.padFrame([], [button]);
-    expect(h.audioCalls.resets).toBe(3);
+    expect(h.getLastHudCallsign()).toBe('P01');
   } finally {
     await h.cleanup();
   }
 });
 
-it('ignores stick drift through 0.22, then moves with the stick or D-pad', async () => {
+it('ignores stick drift through 0.22, then opens check-in and moves with stick or D-pad', async () => {
   const h = await setupHarness();
   try {
     await import('../src/main');
     expect(h.padFrame([0.22, 0]).isAttract).toBe(true);
+    expect(h.isCheckInVisible()).toBe(false);
+    expect(h.padFrame([0.23, 0]).isAttract).toBe(true);
+    expect(h.isCheckInVisible()).toBe(true);
+    h.confirmCheckIn('PAD');
     const { x, y } = h.padFrame([0.23, 0]).playerPos;
     expect(x).toBeGreaterThan(110);
     expect(y).toBe(140);
@@ -328,7 +395,7 @@ it('does not start a run behind a snapshot or on a touch-only kiosk', async () =
   }
 });
 
-it('starts a human run from Attract with Space without a first-frame dash', async () => {
+it('opens check-in from Attract with Space and starts Round 1 cleanly on confirm without dashing', async () => {
   const harness = await setupHarness();
   try {
     await import('../src/main');
@@ -341,6 +408,7 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
     harness.setNow(10);
     harness.frames.shift()?.(10);
     expect(harness.rendered.snapshot?.isAttract).toBe(true);
+    expect(harness.isCheckInVisible()).toBe(false);
 
     keydown!({
       code: 'Space', key: ' ',
@@ -351,11 +419,15 @@ it('starts a human run from Attract with Space without a first-frame dash', asyn
     harness.setNow(20);
     harness.frames.shift()?.(20);
     expect(harness.rendered.snapshot?.isAttract).toBe(true);
+    expect(harness.isCheckInVisible()).toBe(false);
 
     keydown!({
       code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
       preventDefault: () => {},
     } as KeyboardEvent);
+    expect(harness.isCheckInVisible()).toBe(true);
+    expect(harness.rendered.snapshot?.isAttract).toBe(true);
+    harness.confirmCheckIn('ACE');
     harness.setNow(30);
     harness.frames.shift()?.(30);
     expect(harness.rendered.snapshot?.phase).toBe('playing');
@@ -457,6 +529,7 @@ it('leaves focused Space and Enter native in active play', async () => {
     };
 
     sendKey('Space', ' ');
+    harness.confirmCheckIn('ACE');
     harness.frames.shift()?.(0);
     expect(harness.rendered.snapshot?.phase).toBe('playing');
     const resetsBefore = harness.audioCalls.resets;
@@ -476,7 +549,9 @@ it('leaves focused Space and Enter native in active play', async () => {
     harness.frames.shift()?.(10);
     expect(harness.rendered.snapshot?.round).toBe(1);
 
-    harness.setTypingInitials(true);
+    harness.clickNewPlayer();
+    expect(harness.isCheckInVisible()).toBe(true);
+    expect(harness.getLastHudCallsign()).toBeNull();
     expect(sendKey('KeyR', 'r')).toBe(false);
     sendKey('KeyM', 'm');
     expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
@@ -501,6 +576,9 @@ it('routes Space to Phase Dash after R resets from a focused audio button', asyn
     } as unknown as KeyboardEvent);
 
     press('KeyR');
+    expect(harness.isCheckInVisible()).toBe(true);
+    harness.confirmCheckIn('ACE');
+    focused = false;
     press('Space');
     harness.setNow(10);
     harness.frames.shift()?.(10);
@@ -511,7 +589,7 @@ it('routes Space to Phase Dash after R resets from a focused audio button', asyn
   }
 });
 
-it('applies proof grace only to an open run card', async () => {
+it('applies proof grace only to an open run card and clears active session on return to attract', async () => {
   const harness = await setupHarness({ forceEndPhase: true });
   try {
     await import('../src/main');
@@ -519,8 +597,10 @@ it('applies proof grace only to an open run card', async () => {
       code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
       preventDefault: () => {},
     } as KeyboardEvent);
+    harness.confirmCheckIn('ACE');
     harness.frames.shift()?.(0);
     expect(harness.isProofVisible()).toBe(true);
+    expect(harness.getLastHudCallsign()).toBe('ACE');
 
     harness.setNow(12_000);
     harness.frames.shift()?.(12_000);
@@ -531,6 +611,7 @@ it('applies proof grace only to an open run card', async () => {
     harness.setNow(40_000);
     harness.frames.shift()?.(40_000);
     expect(harness.rendered.snapshot?.isAttract).toBe(true);
+    expect(harness.getLastHudCallsign()).toBeNull();
   } finally {
     await harness.cleanup();
   }
@@ -541,6 +622,7 @@ it.each([false, true])('resumes after 90s hidden without lost time or stale inpu
   try {
     await import('../src/main');
     h.startFromAttract();
+    h.confirmCheckIn('ACE');
     const before = h.padFrame([]);
     for (const code of ['KeyD', 'Space']) {
       h.windowListeners.get('keydown')!({ code, preventDefault() {} } as KeyboardEvent);
@@ -569,6 +651,7 @@ it('lets an idle run expire at 15s and shows proof for 40s before returning to t
   try {
     await import('../src/main');
     h.startFromAttract();
+    h.confirmCheckIn('ACE');
     const frame = (ms: number) => {
       h.setNow(ms);
       h.frames.shift()?.(ms);
@@ -582,75 +665,61 @@ it('lets an idle run expire at 15s and shows proof for 40s before returning to t
     expect(frame(54_999).phase).toBe('caught');
     expect(frame(55_000).isAttract).toBe(true);
     expect(h.isProofVisible()).toBe(false);
+    expect(h.getLastHudCallsign()).toBeNull();
   } finally {
     await h.cleanup();
   }
 });
 
-it.each([3, 9])('restarts with pad button %i even while entering initials', async (button) => {
+it.each([3, 9])('restarts with pad button %i keeping the same active callsign', async (button) => {
   const h = await setupHarness();
   try {
     await import('../src/main');
     h.startFromAttract();
+    h.confirmCheckIn('ACE');
     for (let ms = 50; ms <= 15_000; ms += 50) {
       h.setNow(ms);
       h.frames.shift()?.(ms);
     }
     expect(h.isProofVisible()).toBe(true);
-    h.setTypingInitials(true);
     expect(h.padFrame([], [button]).phase).toBe('playing');
     expect(h.isProofVisible()).toBe(false);
+    expect(h.getLastHudCallsign()).toBe('ACE');
   } finally {
     await h.cleanup();
   }
 });
 
-it('times out an abandoned focused proof card even with a stale movement key', async () => {
+it('times out an abandoned proof card even with a stale movement key', async () => {
   const h = await setupHarness({ forceEndPhase: true });
   try {
     await import('../src/main');
     h.windowListeners.get('keydown')!({ code: 'KeyD', preventDefault() {} } as KeyboardEvent);
+    h.confirmCheckIn('ACE');
     h.frames.shift()?.(0);
     expect(h.isProofVisible()).toBe(true);
-    h.setTypingInitials(true);
     h.setNow(40_000);
     h.frames.shift()?.(40_000);
     expect(h.rendered.snapshot?.isAttract).toBe(true);
     expect(h.isProofVisible()).toBe(false);
+    expect(h.getLastHudCallsign()).toBeNull();
   } finally {
     await h.cleanup();
   }
 });
 
-it('restarts proof grace on initials focusout', async () => {
-  const harness = await setupHarness({ forceEndPhase: true });
+it('clears an abandoned check-in overlay after 40s idle', async () => {
+  const harness = await setupHarness();
   try {
     await import('../src/main');
-    harness.windowListeners.get('keydown')!({
-      code: 'Space', key: ' ', repeat: false, metaKey: false, ctrlKey: false, altKey: false,
-      preventDefault: () => {},
-    } as KeyboardEvent);
-    harness.frames.shift()?.(0);
-    expect(harness.isProofVisible()).toBe(true);
-
-    harness.setTypingInitials(true);
-    harness.setNow(30_000);
-    harness.stageListeners.get('input')?.({});
-    harness.setNow(60_000);
-    harness.frames.shift()?.(60_000);
-    expect(harness.rendered.snapshot?.isAttract).toBe(false);
-
-    harness.setTypingInitials(false);
-    harness.setNow(60_500);
-    const focusout = harness.stageListeners.get('focusout');
-    expect(focusout).toBeDefined();
-    focusout?.({ target: { matches: (selector: string) => selector === '.proof-initials-input' } });
-
-    harness.setNow(100_499);
-    harness.frames.shift()?.(100_499);
-    expect(harness.rendered.snapshot?.isAttract).toBe(false);
-    harness.setNow(100_500);
-    harness.frames.shift()?.(100_500);
+    harness.startFromAttract();
+    expect(harness.isCheckInVisible()).toBe(true);
+    harness.setNow(39_999);
+    harness.frames.shift()?.(39_999);
+    expect(harness.isCheckInVisible()).toBe(true);
+    harness.setNow(40_000);
+    harness.frames.shift()?.(40_000);
+    expect(harness.isCheckInVisible()).toBe(false);
     expect(harness.rendered.snapshot?.isAttract).toBe(true);
   } finally {
     await harness.cleanup();
@@ -660,11 +729,13 @@ it('restarts proof grace on initials focusout', async () => {
 it.each([
   { width: 641, coarse: false },
   { width: 1280, coarse: false },
-])('allows both attract pointer paths on desktop screens ($width, coarse=$coarse)', async ({ width, coarse }) => {
+])('allows both attract pointer paths to open check-in on desktop screens ($width, coarse=$coarse)', async ({ width, coarse }) => {
   const ctaHarness = await setupHarness({ viewportWidth: width, pointerCoarse: coarse });
   try {
     await import('../src/main');
     ctaHarness.startFromAttract();
+    expect(ctaHarness.isCheckInVisible()).toBe(true);
+    ctaHarness.confirmCheckIn('ACE');
     ctaHarness.setNow(16);
     ctaHarness.frames.shift()?.(16);
     expect(ctaHarness.rendered.snapshot?.phase).toBe('playing');
@@ -678,6 +749,8 @@ it.each([
   try {
     await import('../src/main');
     canvasHarness.canvasPointerDown();
+    expect(canvasHarness.isCheckInVisible()).toBe(true);
+    canvasHarness.confirmCheckIn('BOT');
     canvasHarness.setNow(16);
     canvasHarness.frames.shift()?.(16);
     expect(canvasHarness.rendered.snapshot?.phase).toBe('playing');

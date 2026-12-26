@@ -168,6 +168,18 @@ body {
   padding: 2px 8px;
 }
 
+.hud-agent-tag {
+  font-family: var(--mb-mono);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--mb-blue-dark);
+  background-color: var(--mb-paper);
+  border: 2px solid var(--mb-blue);
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
 .hud-mute-btn {
   display: inline-flex;
   align-items: center;
@@ -275,7 +287,7 @@ body {
 .hud-mute-btn:focus-visible,
 .proof-btn:focus-visible,
 .attract-prompt:focus-visible,
-.proof-initials-input:focus-visible {
+.checkin-input:focus-visible {
   outline: 3px solid var(--mb-blue);
   outline-offset: 2px;
 }
@@ -750,50 +762,150 @@ body {
   display: none;
 }
 
-.proof-initials {
+/* Compact Swiss Brutalist Player Check-In Overlay */
+.checkin-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  background-color: var(--mb-floor);
-  border: 2px solid var(--mb-ink);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(20, 23, 29, 0.34);
 }
 
-.proof-initials-label {
+.checkin-card {
+  width: min(420px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  background-color: var(--mb-paper);
+  color: var(--mb-ink);
+  border: 2px solid var(--mb-ink);
+  border-top: 6px solid var(--mb-blue);
+  box-shadow: 6px 6px 0 var(--mb-ink);
+}
+
+.checkin-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--mb-ink);
+}
+
+.checkin-title {
   font-family: var(--mb-mono);
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 900;
+  letter-spacing: 0.06em;
   color: var(--mb-ink);
 }
 
-.proof-initials-row {
+.checkin-seed {
+  font-family: var(--mb-mono);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  background-color: var(--mb-floor);
+  border: 1.5px solid var(--mb-ink);
+}
+
+.checkin-label {
+  font-family: var(--mb-mono);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: var(--mb-ink);
+}
+
+.checkin-row {
   display: flex;
   gap: 10px;
 }
 
-.proof-initials-input {
-  width: 116px;
+.checkin-input {
+  flex: 1;
+  min-width: 0;
   padding: 8px 12px;
   background-color: var(--mb-white);
   border: 2px solid var(--mb-ink);
   color: var(--mb-ink);
   font-family: var(--mb-mono);
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 900;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.24em;
   text-transform: uppercase;
   text-align: center;
   user-select: text;
 }
 
+.checkin-start-btn {
+  background-color: var(--mb-blue);
+  color: var(--mb-ink);
+  padding: 8px 20px;
+}
+
+.checkin-start-btn:hover:not(:disabled) {
+  background-color: var(--mb-blue-hover);
+}
+
+.checkin-error {
+  padding: 6px 10px;
+  background-color: var(--mb-crimson);
+  color: var(--mb-white);
+  border: 2px solid var(--mb-ink);
+  font-family: var(--mb-mono);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.checkin-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkin-hint {
+  font-family: var(--mb-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: rgba(20, 23, 29, 0.72);
+}
+
+.checkin-cancel-btn {
+  padding: 3px 8px;
+  background-color: var(--mb-floor);
+  border: 1.5px solid var(--mb-ink);
+  font-family: var(--mb-mono);
+  font-size: 10px;
+  font-weight: 900;
+  color: var(--mb-ink);
+  cursor: pointer;
+}
+
+.checkin-cancel-btn:hover {
+  background-color: var(--mb-white);
+}
+
 .proof-saved-note {
+  padding: 8px 12px;
+  background-color: var(--mb-floor);
+  border: 2px solid var(--mb-ink);
+  border-left: 6px solid var(--mb-blue);
   font-family: var(--mb-mono);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 900;
+  letter-spacing: 0.04em;
   color: var(--mb-ink);
 }
 
 .proof-saved-note[data-warning='true'] {
+  border-left-color: var(--mb-crimson);
   color: var(--mb-crimson);
 }
 
@@ -869,15 +981,21 @@ body {
   box-shadow: none;
 }
 
-.proof-save-btn,
 .proof-retry-btn {
   background-color: var(--mb-blue);
   color: var(--mb-ink);
 }
 
-.proof-save-btn:hover:not(:disabled),
 .proof-retry-btn:hover:not(:disabled) {
   background-color: var(--mb-blue-hover);
+}
+
+.proof-new-player-btn {
+  padding: 12px 18px;
+  font-size: 14px;
+  background-color: var(--mb-paper);
+  color: var(--mb-ink);
+  box-shadow: 4px 4px 0 var(--mb-ink);
 }
 
 .proof-copy-btn[data-copied='true'],
@@ -1001,7 +1119,7 @@ body {
   }
 
   .proof-delta,
-  .proof-initials,
+  .proof-saved-note,
   .proof-story-box,
   .proof-qr-frame {
     padding: 6px 10px;
@@ -1038,7 +1156,8 @@ body {
     flex: none;
   }
 
-  .hud-round-meta {
+  .hud-round-meta,
+  .hud-agent-tag {
     font-size: 11px;
     letter-spacing: 0;
     padding: 2px 4px;

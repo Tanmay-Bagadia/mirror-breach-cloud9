@@ -10,6 +10,7 @@ export interface HudCallbacks {
 export class HudOverlay {
   private readonly topBar: HTMLElement;
   private readonly roundMeta: HTMLElement;
+  private readonly agentTag: HTMLElement;
   private readonly gamepadBadge: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly timerValue: HTMLElement;
@@ -47,6 +48,7 @@ export class HudOverlay {
         <div class="hud-title">MIRROR BREACH <span class="hud-gamepad" hidden>GAMEPAD READY</span></div>
         <div class="hud-meta-row">
           <span class="hud-round-meta">ROUND 1/${TOTAL_ROUNDS}</span>
+          <span class="hud-agent-tag" hidden>AGENT: ---</span>
           <button type="button" class="hud-mute-btn" aria-label="Toggle audio mute">
             <span class="hud-mute-dot"></span>
             <span class="hud-mute-text">AUDIO ON</span>
@@ -86,6 +88,7 @@ export class HudOverlay {
     topRoot.appendChild(this.topBar);
 
     this.roundMeta = this.topBar.querySelector('.hud-round-meta')!;
+    this.agentTag = this.topBar.querySelector('.hud-agent-tag')!;
     this.gamepadBadge = this.topBar.querySelector('.hud-gamepad')!;
     this.muteBtn = this.topBar.querySelector('.hud-mute-btn')!;
     this.timerValue = this.topBar.querySelector('.hud-timer-value')!;
@@ -149,6 +152,7 @@ export class HudOverlay {
     muted: boolean,
     sharedResultVisible = false,
     gamepadConnected = false,
+    callsign: string | null = null,
   ): void {
     this.topRoot.dataset.shared = String(sharedResultVisible);
     this.topRoot.inert = sharedResultVisible;
@@ -156,6 +160,11 @@ export class HudOverlay {
     this.topBar.dataset.mode = snapshot.isAttract ? 'attract' : 'player';
     const modeTag = snapshot.isAttract ? 'LIVE DEMO' : `SEED ${snapshot.seedKey}`;
     this.roundMeta.textContent = `R${snapshot.round}/${TOTAL_ROUNDS}  ${modeTag}`;
+    const showAgent = !snapshot.isAttract && Boolean(callsign);
+    this.agentTag.hidden = !showAgent;
+    if (showAgent) {
+      this.agentTag.textContent = `AGENT: ${callsign}`;
+    }
 
     if (this.lastMuted !== muted) {
       this.lastMuted = muted;

@@ -19,6 +19,28 @@ export interface LeaderboardEntry {
   readonly totalTimeS: number;
   readonly seedKey: string;
   readonly timestamp: number;
+  readonly sessionId?: string;
+}
+
+export interface ActiveSession {
+  readonly sessionId: string;
+  readonly callsign: string;
+  readonly seedKey: string;
+}
+
+export type CallsignValidationError = 'invalid' | 'blocked' | 'taken' | 'full';
+export type CallsignValidationResult =
+  | { readonly ok: true; readonly callsign: string }
+  | { readonly ok: false; readonly reason: CallsignValidationError; readonly message: string };
+
+export type SubmitResultStatus = 'saved_new' | 'saved_pb' | 'kept_pb' | 'not_top5' | 'zero_score';
+export interface SubmitSessionScoreResult {
+  readonly status: SubmitResultStatus;
+  readonly board: LeaderboardEntry[];
+  readonly entry: LeaderboardEntry;
+  readonly persisted: boolean;
+  readonly isNewLeader: boolean;
+  readonly rank: number | null;
 }
 
 export interface StorageLike {
@@ -48,8 +70,36 @@ const MAX_RIVAL_PAYLOAD_CHARS = 15_000;
 
 export const LEADERBOARD_LIMIT = 5;
 export const EMPTY_LEADERBOARD_TEXT = 'NO BREACHES YET — CLAIM #1';
+export const CALLSIGN_TAKEN_MSG = 'CALLSIGN TAKEN — PICK ANOTHER';
+export const CALLSIGN_BLOCKED_MSG = 'CALLSIGN BLOCKED — PICK ANOTHER';
+export const CALLSIGN_INVALID_MSG = 'ENTER 3 CHARACTERS (A–Z, 0–9)';
+export const CALLSIGN_FULL_MSG = 'AUTO IDS FULL — ENTER 3 CHARS';
+export const PERSONAL_BEST_KEPT_MSG = 'PERSONAL BEST KEPT';
 const STORAGE_PREFIX = 'mirror-breach:lb:';
+const CLAIMED_STORAGE_PREFIX = 'mirror-breach:claimed:';
 const RIVAL_STORAGE_PREFIX = 'mirror-breach:rival:';
+
+const BLOCKED_CALLSIGNS = new Set([
+  'ASS', 'A55', 'COK', 'CNT', 'CUM', 'DIC', 'DIK', 'FAG', 'FCK',
+  'FUC', 'FUK', 'FUQ', 'FUX', 'GAY', 'JIZ', 'KKK', 'KYS', 'NGR',
+  'NIG', 'PIS', 'SEX', 'SHT', 'STD', 'TIT', 'VAG', 'WTF',
+]);
+
+export function isCallsignBlocked(raw: string): boolean {
+  return BLOCKED_CALLSIGNS.has(cleanInitialsInput(raw));
+}
+
+export function createActiveSession(callsign: string, seedKey: string): ActiveSession {
+  const randomId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    sessionId: randomId,
+    callsign: cleanInitialsInput(callsign),
+    seedKey,
+  };
+}
 
 export function cleanInitialsInput(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
@@ -72,7 +122,16 @@ export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEnt
 }
 
 export function sortLeaderboard(entries: readonly LeaderboardEntry[]): LeaderboardEntry[] {
-  return [...entries].sort(compareLeaderboardEntries).slice(0, LEADERBOARD_LIMIT);
+  const sorted = [...entries].sort(compareLeaderboardEntries);
+  const seen = new Set<string>();
+  const deduped: LeaderboardEntry[] = [];
+  for (const entry of sorted) {
+    if (seen.has(entry.initials)) continue;
+    seen.add(entry.initials);
+    deduped.push(entry);
+    if (deduped.length >= LEADERBOARD_LIMIT) break;
+  }
+  return deduped;
 }
 
 function toCandidateEntry(candidate: LeaderboardEntry | number): LeaderboardEntry {
@@ -112,6 +171,7 @@ function isValidEntryForSeed(value: unknown, expectedSeedKey: string): value is 
   const totalTimeS = v['totalTimeS'];
   const seedKey = v['seedKey'];
   const timestamp = v['timestamp'];
+  const sessionId = v['sessionId'];
 
   return (
     typeof seedKey === 'string' &&
@@ -137,7 +197,8 @@ function isValidEntryForSeed(value: unknown, expectedSeedKey: string): value is 
     totalTimeS >= 0 &&
     typeof timestamp === 'number' &&
     Number.isFinite(timestamp) &&
-    timestamp >= 0
+    timestamp >= 0 &&
+    (sessionId === undefined || (typeof sessionId === 'string' && sessionId.length > 0 && sessionId.length <= 64))
   );
 }
 
@@ -170,6 +231,188 @@ export function saveLeaderboard(
   } catch {
     return false;
   }
+}
+
+export function loadClaimedCallsigns(
+  seedKey: string,
+  storage?: StorageLike | null,
+  extraClaimed?: ReadonlySet<string>,
+): Set<string> {
+  const claimed = new Set<string>();
+  const store = resolveStorage(storage);
+  if (store) {
+    try {
+      const raw = store.getItem(`${CLAIMED_STORAGE_PREFIX}${seedKey}`);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string' && INITIALS_RE.test(item)) claimed.add(item);
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt or blocked claimed storage; leaderboard rows still guard callsigns.
+    }
+  }
+  for (const entry of loadLeaderboard(seedKey, storage)) {
+    claimed.add(entry.initials);
+  }
+  if (extraClaimed) {
+    for (const tag of extraClaimed) {
+      if (INITIALS_RE.test(tag)) claimed.add(tag);
+    }
+  }
+  return claimed;
+}
+
+export function claimCallsign(
+  seedKey: string,
+  callsign: string,
+  storage?: StorageLike | null,
+): boolean {
+  const valid = parseExactInitials(callsign);
+  if (!valid) return false;
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    const existing = new Set<string>();
+    const raw = store.getItem(`${CLAIMED_STORAGE_PREFIX}${seedKey}`);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && INITIALS_RE.test(item)) existing.add(item);
+        }
+      }
+    }
+    existing.add(valid);
+    store.setItem(`${CLAIMED_STORAGE_PREFIX}${seedKey}`, JSON.stringify([...existing]));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function validateCallsign(
+  raw: string,
+  seedKey: string,
+  storage?: StorageLike | null,
+  extraClaimed?: ReadonlySet<string>,
+): CallsignValidationResult {
+  const callsign = parseExactInitials(raw);
+  if (!callsign) {
+    return { ok: false, reason: 'invalid', message: CALLSIGN_INVALID_MSG };
+  }
+  if (isCallsignBlocked(callsign)) {
+    return { ok: false, reason: 'blocked', message: CALLSIGN_BLOCKED_MSG };
+  }
+  if (loadClaimedCallsigns(seedKey, storage, extraClaimed).has(callsign)) {
+    return { ok: false, reason: 'taken', message: CALLSIGN_TAKEN_MSG };
+  }
+  return { ok: true, callsign };
+}
+
+export function allocateNextBoothCallsign(
+  seedKey: string,
+  storage?: StorageLike | null,
+  extraClaimed?: ReadonlySet<string>,
+): string | null {
+  const claimed = loadClaimedCallsigns(seedKey, storage, extraClaimed);
+  for (let i = 1; i <= 99; i++) {
+    const tag = `P${String(i).padStart(2, '0')}`;
+    if (!claimed.has(tag) && !BLOCKED_CALLSIGNS.has(tag)) return tag;
+  }
+  return null;
+}
+
+export function submitSessionScore(
+  session: ActiveSession,
+  entry: LeaderboardEntry,
+  board: readonly LeaderboardEntry[],
+  storage?: StorageLike | null,
+): SubmitSessionScoreResult {
+  const candidate: LeaderboardEntry = {
+    ...entry,
+    initials: session.callsign,
+    seedKey: session.seedKey,
+    sessionId: session.sessionId,
+  };
+  const current = sortLeaderboard(board);
+  const existingIdx = current.findIndex((row) => row.initials === session.callsign);
+
+  if (existingIdx !== -1) {
+    const existing = current[existingIdx]!;
+    if (existing.sessionId !== session.sessionId) {
+      return {
+        status: 'kept_pb',
+        board: current,
+        entry: existing,
+        persisted: true,
+        isNewLeader: false,
+        rank: existingIdx + 1,
+      };
+    }
+    if (compareLeaderboardEntries(candidate, existing) < 0) {
+      const replaced = current.map((row, idx) => (idx === existingIdx ? candidate : row));
+      const nextBoard = sortLeaderboard(replaced);
+      const persisted = saveLeaderboard(session.seedKey, nextBoard, storage);
+      const rank = nextBoard.findIndex((row) => row.initials === session.callsign) + 1;
+      return {
+        status: 'saved_pb',
+        board: nextBoard,
+        entry: candidate,
+        persisted,
+        isNewLeader: nextBoard[0]?.initials === session.callsign,
+        rank: rank > 0 ? rank : null,
+      };
+    }
+    return {
+      status: 'kept_pb',
+      board: current,
+      entry: existing,
+      persisted: true,
+      isNewLeader: false,
+      rank: existingIdx + 1,
+    };
+  }
+
+  if (candidate.score <= 0) {
+    return {
+      status: 'zero_score',
+      board: current,
+      entry: candidate,
+      persisted: false,
+      isNewLeader: false,
+      rank: null,
+    };
+  }
+
+  if (!qualifiesForTop5(candidate, current)) {
+    return {
+      status: 'not_top5',
+      board: current,
+      entry: candidate,
+      persisted: false,
+      isNewLeader: false,
+      rank: null,
+    };
+  }
+
+  const nextBoard = sortLeaderboard([...current, candidate]);
+  const persisted = saveLeaderboard(session.seedKey, nextBoard, storage);
+  if (persisted) {
+    claimCallsign(session.seedKey, session.callsign, storage);
+  }
+  const rank = nextBoard.findIndex((row) => row.initials === session.callsign) + 1;
+  return {
+    status: 'saved_new',
+    board: nextBoard,
+    entry: candidate,
+    persisted,
+    isNewLeader: nextBoard[0]?.initials === session.callsign,
+    rank: rank > 0 ? rank : null,
+  };
 }
 
 function isValidRivalTrack(value: unknown, index: number): value is GhostTrack {
