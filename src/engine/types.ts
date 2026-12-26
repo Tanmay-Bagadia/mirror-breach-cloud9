@@ -6,6 +6,9 @@ export const ROUND_DURATION_S = 15;
 export const TOTAL_ROUNDS = 4;
 export const RUN_HARD_CAP_S = TOTAL_ROUNDS * ROUND_DURATION_S;
 export const GHOST_WARMUP_S = 1.2;
+export const LAUNCH_COUNTDOWN_S = 1.2;
+export const LAUNCH_COUNTDOWN_BEAT_S = 0.4;
+export const LAUNCH_COUNTDOWN_SKIP_GUARD_S = 0.2;
 export const HITSTOP_S = 0.045;
 export const REWIND_DURATION_S = 0.6;
 export const DETONATION_DURATION_S = 3.0;
@@ -146,6 +149,8 @@ export type SimulationEvent =
   | { type: 'close_call'; pos: Vec2; points: number; combo: number }
   | { type: 'round_clear'; round: RoundNumber; bankedPoints: number; secondsLeft: number }
   | { type: 'rival_ahead'; round: RoundNumber; pos: Vec2 }
+  | { type: 'launch_tick'; beat: 3 | 2 | 1 }
+  | { type: 'launch_go' }
   | { type: 'rewind_start'; round: RoundNumber }
   | { type: 'ghost_live'; round: RoundNumber }
   | { type: 'player_caught'; round: RoundNumber; pos: Vec2 }
@@ -167,6 +172,7 @@ export interface EngineSnapshot {
   readonly renderAlpha: number;
   readonly seedKey: string;
   readonly round: RoundNumber;
+  readonly launchCountdownRemainingS: number;
   readonly roundTimeRemainingS: number;
   readonly totalTimeElapsedS: number;
   readonly bankedScore: number;

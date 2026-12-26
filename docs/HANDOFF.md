@@ -1,8 +1,8 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Pre-freeze polish — predictive demo steering, hourly Web Lock claims, gutter Top 5, Check-In prompts, ink-backed Rival and `0.6s` REBOOT warning. Shatter stays `48px`; QR snapshots stay unsigned and read-only.
-- **Relay Baseline:** Node 26 | `tsc --noEmit` | Vitest 5.1.2, 16 files / 233 tests | `vite build` | render guardrails.
+- **Last Completed Milestone:** Round 1 launch countdown (`1.2s`, `3·2·1` at `0.4s`/beat, `0.2s` bleed guard, move/dash skip, `0.3s` `BREACH // GO` fade, rising ticks + launch tone) on Check-In only; Attract, R2–R4, and instant `R` retries stay `0`.
+- **Relay Baseline:** Node 26 | `tsc --noEmit` | Vitest 5.1.2, 17 files / 239 tests | `vite build` | render guardrails.
 - **#20 DONE:** [README](../README.md) with [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/), gameplay GIF and five screenshots in `docs/media/` only.
 - **#21 DONE:** [AI Showcase](AI_SHOWCASE.md) with WebStorm + Junie [plans](../.junie/plans/), commit evidence and blind QA (7.5/10 → 8.5/10).
 - **Booth:** Demo opens in R2 with one live ghost; keyboard/gamepad starts fresh R1. `?mode=board` follows same-profile hourly scores via BroadcastChannel and storage events. Rank #1 runs also store compact, harmless 15Hz rival tracks per seed.
@@ -21,8 +21,8 @@
   - **Game Feel & Rewind (`src/render/effects.ts`, `renderer.ts`, `main.ts`):** Tiered `small`/`medium`/`large` feedback, summed-sine `trauma²` shake & shared-deadline `45ms` `HitStopController` decaying on `unscaledDt`, `easeOutBack` world-space popups (`PHASE GRAZE`, `CLOSE CALL +500`, `SHARD +300`), Chronos Rewind horizontal scanline slice-offsets + `3px` RGB chromatic split.
   - **Swiss Brutalist UI:** Paper cards, ink borders, blue CTAs, crimson danger accents, and `PAST PATHS BECOME GHOSTS · SHARDS RESET DASH · FLANK-DASH TO SHATTER` in the demo strip.
 
-## Passing Test Suites (`tests/` — 16 Vitest files / 233 tests)
-- Engine: `seed.test.ts`, `rotation.test.ts`, `raycast.test.ts`, `hitbox.test.ts`, `ghost.test.ts`, `simulation.test.ts`, `shatter-sim.test.ts`.
+## Passing Test Suites (`tests/` — 17 Vitest files / 239 tests)
+- Engine: `seed.test.ts`, `rotation.test.ts`, `raycast.test.ts`, `hitbox.test.ts`, `ghost.test.ts`, `simulation.test.ts`, `shatter-sim.test.ts`, `countdown.test.ts`.
 - Render, Audio, UI & Scaffold: `render-helpers.test.ts`, `render-invariants.test.ts` (AST guard), `dpr-watch.test.ts`, `smoke.test.ts`, `audio.test.ts`, `ui.test.ts`, `leaderboard-session.test.ts`, `main-input.test.ts`, `board.test.ts`.
 - Browser: `/tests/attract-layout.html` checks 1366×768 canvas and marker clearance with 0–5 rows.
 

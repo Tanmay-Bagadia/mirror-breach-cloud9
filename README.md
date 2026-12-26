@@ -4,7 +4,7 @@ A 60-second top-down 2D stealth heist where every cleared round rewinds into an 
 
 **[Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/)** · **[Open the booth board](https://tanmay-bagadia.github.io/mirror-breach-cloud9/?mode=board)** · **[Read our Best AI-Powered Workflow Story](docs/AI_SHOWCASE.md)**
 
-The live demo opens in **R2/4**. Watch `GHOST 01` patrol the dotted route while the blue player chases the gold Core. Take over and you start fresh in **R1/4**, with no ghosts.
+The live demo opens in **R2/4**. Watch `GHOST 01` patrol the dotted route while the blue player chases the gold Core. Take over and you start fresh in **R1/4** after a quick `3 · 2 · 1` launch countdown (move or dash after `0.2s` to skip; instant `R` retries skip it).
 
 ![Gameplay replay: the blue player moves through the vault, dashes and restarts](docs/media/gameplay-demo.gif)
 
@@ -58,7 +58,7 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 - **Hourly #1 pacer.** A compact per-seed 15 Hz replay tracks the Top 5 leader as a gold blueprint marker; it has no cone, collisions or score effect and gracefully skips unavailable/corrupt storage.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **233 Vitest tests across 16 files.** Coverage includes 24 hourly demo seeds, competing callsign claims, ghost reboot timing and midnight board rollover.
+- **239 Vitest tests across 17 files.** Coverage includes 24 hourly demo seeds, Round 1 launch countdown and bleed guard, competing callsign claims, ghost reboot timing and midnight board rollover.
 
 ## Local Development
 
@@ -83,7 +83,7 @@ With the dev server running, open `/tests/attract-layout.html` to check canvas c
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
 │   └── ui/              # HUD, second screen, standings, Proof Card and QR
-├── tests/               # 16 Vitest files / 233 tests + browser layout check
+├── tests/               # 17 Vitest files / 239 tests + browser layout check
 ├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions

@@ -3,6 +3,8 @@ import { getHourlySeedKey } from './engine/rng';
 import { computeAttractInput, MirrorBreachSimulation } from './engine/simulation';
 import {
   ATTRACT_IDLE_S,
+  LAUNCH_COUNTDOWN_S,
+  LAUNCH_COUNTDOWN_SKIP_GUARD_S,
   MAX_FRAME_DT,
   type EngineSnapshot,
   type InputState,
@@ -131,7 +133,7 @@ const checkIn = new CheckInOverlay(stageRoot, {
     sound.unlock();
     activeSession = session;
     recordClaimed(session.seedKey, session.callsign);
-    instantRestart();
+    instantRestart(true);
   },
   onCancel: () => {
     returnToAttract(performance.now());
@@ -211,7 +213,7 @@ function openCheckIn(): void {
   updateHud(sim.getSnapshot());
 }
 
-function instantRestart(): void {
+function instantRestart(launchCountdown = false): void {
   const seedKey = getHourlySeedKey();
   if (!activeSession || activeSession.seedKey !== seedKey) {
     openCheckIn();
@@ -219,7 +221,11 @@ function instantRestart(): void {
   }
   proofCard.hide();
   checkIn.hide();
-  sim.startRun(seedKey, loadRivalRun(seedKey) ?? undefined);
+  sim.startRun(
+    seedKey,
+    loadRivalRun(seedKey) ?? undefined,
+    launchCountdown ? { launchCountdown: true } : undefined,
+  );
   hitStop.reset(1);
   renderer.resetEffects();
   sound.resetRunState();
@@ -431,9 +437,14 @@ function tick(_rafNowMs: number): void {
 
   const nextSnap = sim.stepFrame(simDtS, input);
   syncLeaderboard(nextSnap.seedKey);
+  const inLaunchBleedGuard =
+    nextSnap.launchCountdownRemainingS > LAUNCH_COUNTDOWN_S - LAUNCH_COUNTDOWN_SKIP_GUARD_S + 1e-9;
   if (
     dashQueued &&
-    (nextSnap.isDashing || nextSnap.dashCooldownRemainingS > 0 || nextSnap.phase !== 'playing')
+    (nextSnap.isDashing ||
+      nextSnap.dashCooldownRemainingS > 0 ||
+      nextSnap.phase !== 'playing' ||
+      inLaunchBleedGuard)
   ) {
     dashQueued = false;
   }
@@ -443,7 +454,10 @@ function tick(_rafNowMs: number): void {
   }
   sound.updateLoopState({
     round: nextSnap.round,
-    active: !nextSnap.isAttract && nextSnap.phase === 'playing',
+    active:
+      !nextSnap.isAttract &&
+      nextSnap.phase === 'playing' &&
+      nextSnap.launchCountdownRemainingS <= 0,
     lockOnProgress: nextSnap.lockOnProgress,
   });
 

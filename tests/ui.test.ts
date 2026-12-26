@@ -903,6 +903,7 @@ function makeSnapshot(overrides: Partial<EngineSnapshot>): EngineSnapshot {
     renderAlpha: 0,
     seedKey,
     round,
+    launchCountdownRemainingS: 0,
     roundTimeRemainingS: 12,
     totalTimeElapsedS: 10,
     bankedScore: 15000,

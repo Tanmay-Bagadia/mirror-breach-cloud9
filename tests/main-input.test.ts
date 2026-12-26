@@ -26,7 +26,7 @@ async function setupHarness(options: {
   let onNewPlayer: (() => void) | undefined;
   let submitCheckInExternalCalls = 0;
   let lastHudCallsign: string | null = null;
-  const audioCalls = { toggles: 0, resets: 0 };
+  const audioCalls = { toggles: 0, resets: 0, lastLoopActive: false };
   const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
   const documentListeners = new Map<string, () => void>();
   const canvasListeners = new Map<string, () => void>();
@@ -131,7 +131,7 @@ async function setupHarness(options: {
       toggleMute(): void { audioCalls.toggles += 1; }
       resetRunState(): void { audioCalls.resets += 1; }
       consumeEvents(): void {}
-      updateLoopState(): void {}
+      updateLoopState(state: { active: boolean }): void { audioCalls.lastLoopActive = state.active; }
     },
   }));
   vi.doMock('../src/render/bootstrap', () => ({ watchDevicePixelRatio: (): void => {} }));
@@ -302,11 +302,17 @@ it('releases audio focus on movement so the next Space dashes', async () => {
     press('Space');
     expect(h.isCheckInVisible()).toBe(true);
     h.confirmCheckIn('ACE');
+    // Wait past the 0.2s Check-In bleed guard so live movement and dash are accepted.
+    for (let ms = 50; ms <= 200; ms += 50) {
+      h.setNow(ms);
+      h.frames.shift()?.(ms);
+    }
     press('ArrowRight', button);
     expect(button.blur).toHaveBeenCalledOnce();
     press('Space');
-    h.setNow(16);
-    h.frames.shift()?.(16);
+    h.setNow(216);
+    h.frames.shift()?.(216);
+    expect(h.rendered.snapshot?.launchCountdownRemainingS).toBe(0);
     expect(h.rendered.snapshot?.isDashing).toBe(true);
     expect(h.rendered.snapshot!.playerPos.x).toBeGreaterThan(110);
     expect(h.getLastHudCallsign()).toBe('ACE');
@@ -326,11 +332,18 @@ it.each([0, 5, 7])('opens check-in and starts on pad button %i without dashing u
     const start = h.padFrame([], [button]);
     expect(h.getSubmitCheckInExternalCalls()).toBe(1);
     expect(start).toMatchObject({ round: 1, ghosts: [], isAttract: false, isDashing: false });
-    expect(h.padFrame([], [button]).isDashing).toBe(false);
+    expect(start.launchCountdownRemainingS).toBeGreaterThan(1.0);
+    expect(start.launchCountdownRemainingS).toBeLessThanOrEqual(1.2);
+    expect(h.audioCalls.lastLoopActive).toBe(false);
+    // Advance past the 0.2s bleed guard while keeping button held (must not dash).
+    for (let i = 0; i < 14; i += 1) {
+      expect(h.padFrame([], [button]).isDashing).toBe(false);
+    }
     h.padFrame([]);
     const audio = { matches: (s: string) => s.includes('button'), blur: vi.fn() };
     h.documentStub.activeElement = audio;
     expect(h.padFrame([], [button]).isDashing).toBe(true);
+    expect(h.audioCalls.lastLoopActive).toBe(true);
     expect(audio.blur).toHaveBeenCalledOnce();
   } finally {
     await h.cleanup();
@@ -367,6 +380,10 @@ it('ignores stick drift through 0.22, then opens check-in and moves with stick o
     expect(h.padFrame([0.23, 0]).isAttract).toBe(true);
     expect(h.isCheckInVisible()).toBe(true);
     h.confirmCheckIn('PAD');
+    // Advance past the 0.2s bleed guard before testing live stick/D-pad motion.
+    for (let i = 0; i < 14; i += 1) {
+      h.padFrame([]);
+    }
     const { x, y } = h.padFrame([0.23, 0]).playerPos;
     expect(x).toBeGreaterThan(110);
     expect(y).toBe(140);
@@ -579,9 +596,18 @@ it('routes Space to Phase Dash after R resets from a focused audio button', asyn
     expect(harness.isCheckInVisible()).toBe(true);
     harness.confirmCheckIn('ACE');
     focused = false;
+    // Dash pressed during the 0.2s bleed guard is dropped cleanly.
     press('Space');
-    harness.setNow(10);
-    harness.frames.shift()?.(10);
+    for (let ms = 50; ms <= 200; ms += 50) {
+      harness.setNow(ms);
+      harness.frames.shift()?.(ms);
+    }
+    expect(harness.rendered.snapshot?.isDashing).toBe(false);
+    expect(harness.rendered.snapshot?.launchCountdownRemainingS).toBeCloseTo(1.0, 6);
+    press('Space');
+    harness.setNow(210);
+    harness.frames.shift()?.(210);
+    expect(harness.rendered.snapshot?.launchCountdownRemainingS).toBe(0);
     expect(harness.rendered.snapshot?.isDashing).toBe(true);
     expect(harness.audioCalls.toggles).toBe(0);
   } finally {
@@ -623,17 +649,22 @@ it.each([false, true])('resumes after 90s hidden without lost time or stale inpu
     await import('../src/main');
     h.startFromAttract();
     h.confirmCheckIn('ACE');
+    // Advance past the 1.2s launch countdown so active round timer is running.
+    for (let ms = 50; ms <= 1_200; ms += 50) {
+      h.setNow(ms);
+      h.frames.shift()?.(ms);
+    }
     const before = h.padFrame([]);
     for (const code of ['KeyD', 'Space']) {
       h.windowListeners.get('keydown')!({ code, preventDefault() {} } as KeyboardEvent);
     }
     h.setHidden(true);
     if (hiddenFrame) {
-      h.setNow(45_016);
-      h.frames.shift()?.(45_016);
+      h.setNow(46_216);
+      h.frames.shift()?.(46_216);
       expect(h.rendered.snapshot?.totalTimeElapsedS).toBe(before.totalTimeElapsedS);
     }
-    h.setNow(90_016);
+    h.setNow(91_216);
     h.setHidden(false);
     const after = h.padFrame([]);
     expect(after.phase).toBe('playing');
@@ -657,13 +688,13 @@ it('lets an idle run expire at 15s and shows proof for 40s before returning to t
       h.frames.shift()?.(ms);
       return h.rendered.snapshot!;
     };
-    for (let ms = 50; ms < 15_000; ms += 50) {
+    for (let ms = 50; ms < 16_200; ms += 50) {
       expect(frame(ms).phase).toBe('playing');
     }
-    expect(frame(15_000).phase).toBe('caught');
+    expect(frame(16_200).phase).toBe('caught');
     expect(h.isProofVisible()).toBe(true);
-    expect(frame(54_999).phase).toBe('caught');
-    expect(frame(55_000).isAttract).toBe(true);
+    expect(frame(56_199).phase).toBe('caught');
+    expect(frame(56_200).isAttract).toBe(true);
     expect(h.isProofVisible()).toBe(false);
     expect(h.getLastHudCallsign()).toBeNull();
   } finally {
@@ -677,12 +708,14 @@ it.each([3, 9])('restarts with pad button %i keeping the same active callsign', 
     await import('../src/main');
     h.startFromAttract();
     h.confirmCheckIn('ACE');
-    for (let ms = 50; ms <= 15_000; ms += 50) {
+    for (let ms = 50; ms <= 16_200; ms += 50) {
       h.setNow(ms);
       h.frames.shift()?.(ms);
     }
     expect(h.isProofVisible()).toBe(true);
-    expect(h.padFrame([], [button]).phase).toBe('playing');
+    const restarted = h.padFrame([], [button]);
+    expect(restarted.phase).toBe('playing');
+    expect(restarted.launchCountdownRemainingS).toBe(0);
     expect(h.isProofVisible()).toBe(false);
     expect(h.getLastHudCallsign()).toBe('ACE');
   } finally {

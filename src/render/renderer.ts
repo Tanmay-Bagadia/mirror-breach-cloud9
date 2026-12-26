@@ -1,6 +1,8 @@
 import {
   CONE_RANGE_PX,
   GHOST_WARMUP_S,
+  LAUNCH_COUNTDOWN_BEAT_S,
+  LAUNCH_COUNTDOWN_S,
   LETHAL_CONE_DEG,
   PLAYER_VISUAL_RADIUS,
   TOTAL_ROUNDS,
@@ -20,6 +22,7 @@ import {
 import {
   AfterimagePool,
   DampedSpring,
+  easeOutCubic,
   FEEDBACK_TIERS,
   ExpandingRingPool,
   FloatingPopupPool,
@@ -50,6 +53,7 @@ const REWIND_SLICE_HEIGHT = WORLD_HEIGHT / REWIND_SLICE_COUNT;
 const CHROMA_SPLIT_PX = 3;
 const BREACH_CRIMSON = '#E62626';
 const REBOOT_S = 0.6;
+const LAUNCH_GO_DURATION_S = 0.3;
 
 function isRebooting(ghost: ActiveGhost): boolean {
   return ghost.ghostDisabledRemainingS > 0 && ghost.ghostDisabledRemainingS <= REBOOT_S + 1e-9;
@@ -86,6 +90,7 @@ export class CanvasRenderer {
   private clockS = 0;
   private hitstopFlashAlpha = 0;
   private hitstopFlashColor: string = PALETTE.paper;
+  private launchGoFlashRemainingS = 0;
   private afterimageAccumS = 0;
   private dashReadyPulse = 0;
   private wasDashReady = true;
@@ -147,6 +152,7 @@ export class CanvasRenderer {
     this.playerSquash.reset();
     this.comboSpring.reset();
     this.hitstopFlashAlpha = 0;
+    this.launchGoFlashRemainingS = 0;
     this.afterimageAccumS = 0;
     this.dashReadyPulse = 0;
     this.wasDashReady = true;
@@ -211,6 +217,7 @@ export class CanvasRenderer {
     const squash = this.playerSquash.step(dt);
     this.comboSpring.step(dt);
     this.hitstopFlashAlpha = Math.max(0, this.hitstopFlashAlpha - dt * 4.5);
+    this.launchGoFlashRemainingS = Math.max(0, this.launchGoFlashRemainingS - dt);
 
     const playerPos =
       snapshot.phase === 'playing' || snapshot.phase === 'attract'
@@ -269,6 +276,7 @@ export class CanvasRenderer {
     }
 
     // Floating Swiss Brutalist popups (un-glitched & always readable)
+    this.drawLaunchCountdown(ctx, snapshot);
     this.popups.draw(ctx);
 
     // Subtle WCAG-safe matte flash tint on major impacts
@@ -300,6 +308,9 @@ export class CanvasRenderer {
 
     // 2. Architectural Spawn & Exit markings
     this.drawSpawnBeacon(ctx, snapshot.arena.spawn);
+    if (snapshot.phase === 'playing' && snapshot.launchCountdownRemainingS > 0) {
+      this.drawLaunchSpawnRing(ctx, snapshot);
+    }
     this.drawExitBeacon(ctx, snapshot.arena.exit, snapshot.coreCollected);
 
     // 3. Historical dotted ghost trails in Cloud9 Electric Blue with dark outlines
@@ -514,6 +525,11 @@ export class CanvasRenderer {
         case 'rival_ahead':
           this.popups.spawn(ev.pos.x, ev.pos.y - 36, 'AHEAD OF #1', PALETTE.gold, 0.9, PALETTE.ink);
           break;
+        case 'launch_tick':
+          break;
+        case 'launch_go':
+          this.launchGoFlashRemainingS = LAUNCH_GO_DURATION_S;
+          break;
         case 'rewind_start':
           this.ribbon.clear();
           this.afterimages.clear();
@@ -597,6 +613,140 @@ export class CanvasRenderer {
     ctx.textBaseline = 'top';
     ctx.fillText('SPAWN', pos.x, pos.y + 38);
     ctx.restore();
+  }
+
+  private drawLaunchSpawnRing(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
+    const remaining = snapshot.launchCountdownRemainingS;
+    if (remaining <= 0) return;
+    const { x, y } = snapshot.arena.spawn;
+    const progress = 1 - Math.max(0, Math.min(1, remaining / LAUNCH_COUNTDOWN_S));
+    const beat = Math.min(3, Math.max(1, Math.ceil((remaining - 1e-9) / LAUNCH_COUNTDOWN_BEAT_S)));
+    const beatElapsed = beat * LAUNCH_COUNTDOWN_BEAT_S - remaining;
+    const beatFrac = Math.max(0, Math.min(1, beatElapsed / LAUNCH_COUNTDOWN_BEAT_S));
+    const outerR = 124 - 92 * progress;
+    const pulseR = 96 - 64 * beatFrac;
+    const accent = beat === 3 ? PALETTE.blue : beat === 2 ? PALETTE.gold : PALETTE.crimson;
+
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(accent, 0.34);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(x, y, pulseR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(x, y, outerR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const bracketR = outerR + 8;
+    const arm = 12;
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 2.4;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const cx = x + sx * bracketR * 0.72;
+        const cy = y + sy * bracketR * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(cx - sx * arm, cy);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx, cy - sy * arm);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawLaunchCountdown(ctx: CanvasRenderingContext2D, snapshot: EngineSnapshot): void {
+    if (snapshot.phase !== 'playing') return;
+    const cx = WORLD_WIDTH / 2;
+    const cy = WORLD_HEIGHT / 2;
+    const remaining = snapshot.launchCountdownRemainingS;
+
+    if (remaining > 0) {
+      const beat = Math.min(3, Math.max(1, Math.ceil((remaining - 1e-9) / LAUNCH_COUNTDOWN_BEAT_S)));
+      const beatElapsed = beat * LAUNCH_COUNTDOWN_BEAT_S - remaining;
+      const beatFrac = Math.max(0, Math.min(1, beatElapsed / LAUNCH_COUNTDOWN_BEAT_S));
+      const accent = beat === 3 ? PALETTE.blue : beat === 2 ? PALETTE.gold : PALETTE.crimson;
+      const scale = this.prefersReducedMotion
+        ? 1
+        : 1 + 0.14 * (1 - easeOutCubic(Math.min(1, beatFrac * 2.5)));
+      const progressFrac = Math.max(0, Math.min(1, remaining / LAUNCH_COUNTDOWN_S));
+      const cardW = 172;
+      const cardH = 136;
+
+      ctx.save();
+      ctx.translate(cx, cy - 12);
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(-cardW / 2 + 6, -cardH / 2 + 6, cardW, cardH);
+      ctx.fillStyle = PALETTE.paper;
+      ctx.fillRect(-cardW / 2, -cardH / 2, cardW, cardH);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-cardW / 2, -cardH / 2, cardW, 10);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-cardW / 2, cardH / 2 - 7, cardW * progressFrac, 7);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(-cardW / 2, -cardH / 2, cardW, cardH);
+
+      ctx.font = `900 84px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText(String(beat), 0, 4);
+      ctx.restore();
+
+      const caption = 'MOVE TO START';
+      ctx.save();
+      ctx.font = `800 13px ${MONO_FONT}`;
+      const capW = Math.ceil(ctx.measureText(caption).width) + 22;
+      const capH = 26;
+      const capY = cy + cardH / 2 + 6;
+      ctx.fillStyle = hexToRgba(PALETTE.paper, 0.92);
+      ctx.fillRect(cx - capW / 2, capY, capW, capH);
+      ctx.strokeStyle = hexToRgba(PALETTE.ink, 0.25);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - capW / 2, capY, capW, capH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = hexToRgba(PALETTE.ink, 0.68);
+      ctx.fillText(caption, cx, capY + capH / 2 + 0.5);
+      ctx.restore();
+      return;
+    }
+
+    if (this.launchGoFlashRemainingS > 0) {
+      const t = 1 - Math.max(0, Math.min(1, this.launchGoFlashRemainingS / LAUNCH_GO_DURATION_S));
+      const alpha = Math.max(0, 1 - t);
+      const scale = this.prefersReducedMotion ? 1 : 1 + 0.1 * easeOutCubic(t);
+      const label = 'BREACH // GO';
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(cx, cy - 12);
+      ctx.scale(scale, scale);
+      ctx.font = `900 40px ${MONO_FONT}`;
+      const w = Math.max(260, Math.ceil(ctx.measureText(label).width) + 48);
+      const h = 68;
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(-w / 2 + 5, -h / 2 + 5, w, h);
+      ctx.fillStyle = PALETTE.paper;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = PALETTE.blue;
+      ctx.fillRect(-w / 2, -h / 2, 10, h);
+      ctx.strokeStyle = PALETTE.ink;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText(label, 4, 2);
+      ctx.restore();
+    }
   }
 
   private drawBreachBorder(ctx: CanvasRenderingContext2D): void {

@@ -17,6 +17,9 @@ import {
   GRAZE_COOLDOWN_S,
   GRAZE_MIN_SPEED_PX_S,
   HITSTOP_S,
+  LAUNCH_COUNTDOWN_BEAT_S,
+  LAUNCH_COUNTDOWN_S,
+  LAUNCH_COUNTDOWN_SKIP_GUARD_S,
   LOCK_ON_DURATION_S,
   MAX_COMBO_MULT,
   MAX_FRAME_DT,
@@ -61,6 +64,10 @@ const SHATTER_FRONT_ARC_DEG = 21;
 const SHATTER_POINTS = 400;
 const SHATTER_DISABLED_S = 2.5;
 const BANNER_DURATION_S = 2.5;
+const LAUNCH_COUNTDOWN_TICKS = Math.round(LAUNCH_COUNTDOWN_S / FIXED_DT);
+const LAUNCH_COUNTDOWN_BEAT_TICKS = Math.round(LAUNCH_COUNTDOWN_BEAT_S / FIXED_DT);
+const LAUNCH_COUNTDOWN_SKIP_ALLOWED_TICKS =
+  LAUNCH_COUNTDOWN_TICKS - Math.round(LAUNCH_COUNTDOWN_SKIP_GUARD_S / FIXED_DT);
 const RIVAL_FIN_FADE_S = 0.75;
 const DETONATION_LEFTOVER_PTS_PER_S = 50;
 const DETONATION_TICK_INTERVAL_S = 0.25;
@@ -386,6 +393,8 @@ export class MirrorBreachSimulation {
   private recorder = new GhostRecorder();
 
   private hitstopTimerS = 0;
+  private launchCountdownTicks = 0;
+  private launchCountdownBeatEmitted: 3 | 2 | 1 | null = null;
   private rewindTimerS = 0;
   private rewindProgress = 0;
   private rewindPath: readonly GhostTuple[] = [];
@@ -408,7 +417,7 @@ export class MirrorBreachSimulation {
     this.startRun(this.seedKey);
   }
 
-  startRun(seedKey?: string, rivalRun?: RivalReplay): void {
+  startRun(seedKey?: string, rivalRun?: RivalReplay, options?: { launchCountdown?: boolean }): void {
     if (seedKey !== undefined) {
       this.seedKey = seedKey;
     }
@@ -416,6 +425,9 @@ export class MirrorBreachSimulation {
     this.rivalRun = rivalRun ?? null;
     this.attractFailures = 0;
     this.resetRunState();
+    if (options?.launchCountdown) {
+      this.launchCountdownTicks = LAUNCH_COUNTDOWN_TICKS;
+    }
     this.resetFrameClock();
     this.activeRunMs = 0;
     this.phase = 'playing';
@@ -442,7 +454,7 @@ export class MirrorBreachSimulation {
     const now = this.nowMs();
     const elapsedMs = Math.max(0, now - this.lastFrameMs);
     this.lastFrameMs = now;
-    if (this.phase === 'playing' && clampedDt > 0) {
+    if (this.phase === 'playing' && this.launchCountdownTicks <= 0 && clampedDt > 0) {
       this.activeRunMs += elapsedMs;
       if (this.activeRunMs >= RUN_HARD_CAP_S * 1000) {
         this.accumulator = 0;
@@ -472,6 +484,7 @@ export class MirrorBreachSimulation {
       renderAlpha,
       seedKey: this.seedKey,
       round: this.round,
+      launchCountdownRemainingS: this.launchCountdownTicks * FIXED_DT,
       roundTimeRemainingS: this.roundTimeRemainingS,
       totalTimeElapsedS: this.totalTimeElapsedS,
       bankedScore: this.bankedScore,
@@ -532,6 +545,8 @@ export class MirrorBreachSimulation {
     this.history = [];
     this.events = [];
     this.hitstopTimerS = 0;
+    this.launchCountdownTicks = 0;
+    this.launchCountdownBeatEmitted = null;
     this.rewindTimerS = 0;
     this.rewindProgress = 0;
     this.rewindPath = [];
@@ -722,6 +737,33 @@ export class MirrorBreachSimulation {
   }
 
   private stepActivePlay(input: InputState): void {
+    if (this.launchCountdownTicks > 0) {
+      const canSkip = this.launchCountdownTicks <= LAUNCH_COUNTDOWN_SKIP_ALLOWED_TICKS;
+      const moveX = Number.isFinite(input.moveX) ? input.moveX : 0;
+      const moveY = Number.isFinite(input.moveY) ? input.moveY : 0;
+      const hasSkipInput = canSkip && (Math.hypot(moveX, moveY) > 1e-4 || Boolean(input.dash));
+      if (hasSkipInput) {
+        this.launchCountdownTicks = 0;
+        this.launchCountdownBeatEmitted = null;
+        this.events.push({ type: 'launch_go' });
+      } else {
+        const beat = Math.min(
+          3,
+          Math.max(1, Math.ceil(this.launchCountdownTicks / LAUNCH_COUNTDOWN_BEAT_TICKS)),
+        ) as 3 | 2 | 1;
+        if (this.launchCountdownBeatEmitted !== beat) {
+          this.launchCountdownBeatEmitted = beat;
+          this.events.push({ type: 'launch_tick', beat });
+        }
+        this.launchCountdownTicks -= 1;
+        if (this.launchCountdownTicks === 0) {
+          this.launchCountdownBeatEmitted = null;
+          this.events.push({ type: 'launch_go' });
+        }
+        return;
+      }
+    }
+
     this.prevPlayerPos = this.playerPos;
     this.totalTimeElapsedS += FIXED_DT;
     this.roundElapsedS = (this.roundTickIndex + 1) * FIXED_DT;
@@ -934,6 +976,8 @@ export class MirrorBreachSimulation {
 
     this.bannerText = null;
     this.hitstopTimerS = 0;
+    this.launchCountdownTicks = 0;
+    this.launchCountdownBeatEmitted = null;
     this.rewindTimerS = 0;
     this.rewindProgress = 0;
     this.phase = 'hitstop';

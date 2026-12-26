@@ -412,6 +412,12 @@ export class SoundEngine {
         case 'close_call':
           this.playCloseCallRelief(now);
           break;
+        case 'launch_tick':
+          this.playLaunchTick(now, event.beat);
+          break;
+        case 'launch_go':
+          this.playLaunchGo(now);
+          break;
         case 'round_clear':
           this.playHitstopLatch(now);
           break;
@@ -599,6 +605,22 @@ export class SoundEngine {
     this.spawnTone('triangle', 523.25, 523.25, now, 0.008, 0.28, 0.18, this.inputNode);
     this.spawnTone('sine', 659.25, 659.25, now + 0.03, 0.008, 0.26, 0.14, this.inputNode);
     this.spawnTone('sine', 783.99, 783.99, now + 0.06, 0.01, 0.28, 0.13, this.inputNode);
+  }
+
+  /** Subtle crisp metronome tick for Round 1 launch beats (3 -> 2 -> 1). */
+  private playLaunchTick(now: number, beat: 3 | 2 | 1): void {
+    if (!this.inputNode) return;
+    const freq = beat === 3 ? 440 : beat === 2 ? 523.25 : 659.25;
+    this.spawnTone('triangle', freq, freq * 0.99, now, 0.002, 0.065, 0.15, this.inputNode);
+    this.spawnTone('sine', freq * 2, freq * 2, now, 0.002, 0.04, 0.06, this.inputNode);
+  }
+
+  /** Upbeat rising confirmation chord when Round 1 launches. */
+  private playLaunchGo(now: number): void {
+    if (!this.inputNode) return;
+    this.spawnTone('triangle', 523.25, 523.25, now, 0.005, 0.18, 0.17, this.inputNode);
+    this.spawnTone('sine', 659.25, 659.25, now + 0.025, 0.005, 0.17, 0.13, this.inputNode);
+    this.spawnTone('triangle', 1046.5, 1046.5, now + 0.05, 0.006, 0.22, 0.14, this.inputNode);
   }
 
   /** Escalating 4-round rhythmic pulse: R1 sub -> R2 bass -> R3 arp -> R4 double-time percussion. */
