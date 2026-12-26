@@ -33,6 +33,7 @@
    - **Speed Multiplier:** Clearing a round banks `RoundScore = BaseCorePoints × ComboMult × (1 + 0.15 × SecondsRemaining)`.
    - **Inner-60% Core Spawns:** Mandatory Data Core always spawns inside the central `60%` bounding box, forcing routes through contested center lanes.
    - **Ping-Pong Ghost Loop:** If a player finishes a round in `6s`, that ghost reverses smoothly back and forth along its recorded path for the remaining `9s` of future rounds.
+   - **Parked Ghost Sentry:** A ghost traveling `< 12px` over the last `0.75s` sweeps its cone sinusoidally `±55°` around its recorded facing at `0.35 Hz` until moving again. The sweep continues through playback reversals.
 6. **0.6s Visual "Tape Rewind" Transition:** On hitting the Exit, freeze for `45ms` hit-stop, flash the player's cyan path white, rewind it backward to its origin in `0.6s` with rewind chevrons (`<<<`) and a rising synth tape-rewind sweep, morph it into crimson `GHOST 0X`, and display a 10-foot banner (`ROUND 2 — YOUR RUN 1 NOW HUNTS YOU`).
 7. **Banked Scoring & Full-Breach Bonus:** Each cleared round banks permanently (no zero-score walk-of-shame on a Round 4 death). Clearing all 4 rounds awards a **`×2` Full Breach Bonus** + a **3-second automated End-of-Run Detonation** converting leftover seconds and uncollected shards into cascading bonus points.
 

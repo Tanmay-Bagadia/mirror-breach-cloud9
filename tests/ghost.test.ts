@@ -3,6 +3,30 @@ import { GhostRecorder, sampleGhostDashState, samplePingPongFrame } from '../src
 import { MAX_GHOST_FRAMES, ROUND_DURATION_S, type GhostTrack } from '../src/engine/types';
 
 describe('30Hz quantized ghost recorder and ping-pong playback', () => {
+  it('sweeps a parked five-second recording continuously through playback reversals', () => {
+    const recorder = new GhostRecorder();
+    for (let tick = 0; tick < 600; tick++) recorder.recordTick(tick, { x: 110, y: 140 }, 20);
+    const track = recorder.finalize(1, 5);
+    expect(samplePingPongFrame(track, 0.74).angleDeg).toBe(20);
+    for (let tick = 90; tick <= 720; tick++) {
+      const time = tick / 120;
+      const sample = samplePingPongFrame(track, time);
+      expect(sample.pos).toEqual({ x: 110, y: 140 });
+      expect(sample.angleDeg).toBeCloseTo(20 + 55 * Math.sin(2 * Math.PI * 0.35 * (time - 0.75)), 6);
+    }
+  });
+
+  it('sweeps below 12px in the last 0.75s but not at 12px or on a moving turnaround', () => {
+    const angle = (distance: number) => samplePingPongFrame({
+      roundOrigin: 1, durationS: 1.5, frames: [[0, 0, 0], [distance * 2, 0, 0]],
+    }, 1).angleDeg;
+    expect(angle(11)).toBeGreaterThan(0);
+    expect(angle(12)).toBe(0);
+    const turnaround = samplePingPongFrame({
+      roundOrigin: 1, durationS: 1, frames: [[0, 0, 0], [100, 0, 0]],
+    }, 1.375);
+    expect(Math.abs(turnaround.angleDeg)).toBe(180);
+  });
   it('records every 4 physics ticks as rounded integer tuples capped at <= 451 frames for 15s', () => {
     const recorder = new GhostRecorder();
     const totalTicks = ROUND_DURATION_S * 120; // 1800 ticks

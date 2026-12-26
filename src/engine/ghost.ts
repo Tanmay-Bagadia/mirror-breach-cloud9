@@ -1,5 +1,6 @@
 import { normalizeAngleDeg } from './raycast';
 import {
+  FIXED_DT,
   GHOST_SAMPLE_STRIDE,
   MAX_GHOST_FRAMES,
   type GhostTrack,
@@ -66,7 +67,33 @@ export function sampleGhostDashState(track: GhostTrack, elapsedS: number): boole
   return Boolean(dashFrames[idx]);
 }
 
+const SENTRY_WINDOW_S = 0.75;
+const SENTRY_TRAVEL_PX = 12;
+const SENTRY_SWEEP_DEG = 55;
+const SENTRY_SWEEP_HZ = 0.35;
+
 export function samplePingPongFrame(track: GhostTrack, elapsedS: number): GhostSample {
+  const sample = sampleRecordedFrame(track, elapsedS);
+  if (elapsedS < SENTRY_WINDOW_S || !Number.isFinite(elapsedS) || !track.frames.length ||
+      !(track.durationS > 0) || !Number.isFinite(track.durationS)) return sample;
+
+  // Measure travel, not just endpoint displacement: a ping-pong turn can double back.
+  let travel = 0;
+  let prev = sample.pos;
+  const stride = FIXED_DT * GHOST_SAMPLE_STRIDE;
+  for (let i = 1; i <= Math.ceil(SENTRY_WINDOW_S / stride); i++) {
+    const pos = sampleRecordedFrame(track, elapsedS - Math.min(i * stride, SENTRY_WINDOW_S)).pos;
+    travel += Math.hypot(pos.x - prev.x, pos.y - prev.y);
+    if (travel >= SENTRY_TRAVEL_PX) return sample;
+    prev = pos;
+  }
+
+  const recorded = sample.reversing ? sample.angleDeg - 180 : sample.angleDeg;
+  const phase = 2 * Math.PI * ((elapsedS - SENTRY_WINDOW_S) * SENTRY_SWEEP_HZ % 1);
+  return { ...sample, angleDeg: normalizeAngleDeg(recorded + SENTRY_SWEEP_DEG * Math.sin(phase)) };
+}
+
+function sampleRecordedFrame(track: GhostTrack, elapsedS: number): GhostSample {
   const frames = track.frames;
   const count = frames.length;
   if (count === 0) {
