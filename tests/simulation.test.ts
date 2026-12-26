@@ -378,7 +378,39 @@ describe('headless 120Hz simulation and state machine', () => {
     expect(sim.stepFrame(1 / 60, { moveX: 0, moveY: 0 }).phase).toBe('caught');
   });
 
-  it('settles a late Round 4 full-breach bonus once at the 60s hard cap matching uninterrupted payout', () => {
+  it('allows four 14.9s clears plus transitions without hitting the active time cap', () => {
+    let ticks = 0;
+    const sim = new MirrorBreachSimulation('2026-12-18-05', () => ticks * FIXED_DT * 1000);
+    const step = () => {
+      ticks++;
+      return sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    };
+    let snap = sim.getSnapshot();
+    for (let round = 1; round <= 4; round++) {
+      sim['activeGhosts'] = [];
+      sim['turret'].pos = { x: -1000, y: -1000 };
+      for (let i = 1; i < 14.9 / FIXED_DT; i++) step();
+      sim['coreCollected'] = true;
+      sim['playerPos'] = snap.arena.exit;
+      snap = step();
+      while (snap.phase === 'hitstop' || snap.phase === 'rewinding' || snap.phase === 'detonating') {
+        snap = step();
+      }
+    }
+    expect(snap.phase, snap.bannerText ?? '').toBe('summary');
+    expect(snap.totalTimeElapsedS).toBeCloseTo(59.6);
+    expect(snap.history.filter((entry) => entry.cleared)).toHaveLength(4);
+  });
+
+  it('excludes zero-time frames from active play', () => {
+    let clockMs = 0;
+    const sim = new MirrorBreachSimulation('2026-12-18-05', () => clockMs);
+    clockMs = 60000;
+    sim.stepFrame(0, { moveX: 0, moveY: 0 });
+    expect(sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 }).phase).toBe('playing');
+  });
+
+  it('plays the entire late Round 4 finale once, matching uninterrupted payout', () => {
     // Baseline uninterrupted payout
     const baseline = new MirrorBreachSimulation('2026-12-18-05');
     for (let round = 1; round <= 4; round++) {
@@ -403,14 +435,22 @@ describe('headless 120Hz simulation and state machine', () => {
     const { snap: r4Clear } = clearCurrentRound(capped);
     expect(r4Clear.phase).toBe('hitstop');
     clockMs = 60000;
-    const summarySnap = capped.stepFrame(1 / 60, { moveX: 0, moveY: 0 });
+    expect(capped.stepFrame(1 / 60, { moveX: 0, moveY: 0 }).phase).toBe('hitstop');
+    let summarySnap = advanceThroughRewind(capped).snap;
+    expect(summarySnap.phase).toBe('detonating');
+    const events = [...summarySnap.events];
+    for (let i = 0; i < detTicks; i++) {
+      clockMs += FIXED_DT * 1000;
+      summarySnap = capped.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+      events.push(...summarySnap.events);
+    }
     expect(summarySnap.phase).toBe('summary');
     expect(summarySnap.detonationProgress).toBe(1);
     expect(summarySnap.bankedScore).toBe(baselineFinal.bankedScore);
-    expect(summarySnap.events.filter((e) => e.type === 'full_breach')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'full_breach')).toHaveLength(1);
 
     // Subsequent frames past the deadline must not double-pay
-    clockMs = 61000;
+    clockMs += 1000;
     const afterSnap = capped.stepFrame(1 / 60, { moveX: 0, moveY: 0 });
     expect(afterSnap.bankedScore).toBe(baselineFinal.bankedScore);
     expect(afterSnap.events).toHaveLength(0);

@@ -20,7 +20,7 @@
 - **Core / Graze Gold:** `#F59E0B` (rotating concentric Data Cores, `GRAZE +x1` sparks, `#1 BOOTH` pace marker)
 
 ## 4. Core Gameplay Loop & Pre-Mortem Fixes (Non-Negotiable)
-1. **4 Rounds × 15 Seconds = 60s Hard Booth Cap.**
+1. **4 Rounds × 15 Seconds = 60s Hard Booth Cap.** Count only active `playing` time, excluding hit-stop, rewind, detonation and pauses.
 2. **4-Corner Rotating Spawns & Exits (Fixes Spawn/Exit Camping):**
    - Round 1: Spawn Top-Left `(110, 140)` → Exit Bottom-Right `(1170, 620)`
    - Round 2: Spawn Bottom-Left `(110, 620)` → Exit Top-Right `(1170, 140)`

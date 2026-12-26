@@ -309,8 +309,8 @@ export class MirrorBreachSimulation {
   private seedKey: string;
   private phase: GamePhase = 'playing';
   private isAttract = false;
-  private runDeadlineMs: number | null = null;
-  private fullBreachSettled = false;
+  private lastFrameMs = 0;
+  private activeRunMs = 0;
   private round: RoundNumber = 1;
   private roundElapsedS = 0;
   private roundTimeRemainingS = ROUND_DURATION_S;
@@ -373,7 +373,8 @@ export class MirrorBreachSimulation {
     this.isAttract = false;
     this.attractFailures = 0;
     this.resetRunState();
-    this.runDeadlineMs = this.nowMs() + RUN_HARD_CAP_S * 1000;
+    this.lastFrameMs = this.nowMs();
+    this.activeRunMs = 0;
     this.phase = 'playing';
   }
 
@@ -383,19 +384,25 @@ export class MirrorBreachSimulation {
     }
     this.isAttract = true;
     this.attractFailures = 0;
-    this.runDeadlineMs = null;
     this.resetRunState();
     this.phase = 'attract';
   }
 
   stepFrame(realDtS: number, input: InputState): EngineSnapshot {
     this.events = [];
-    if (this.shouldTriggerHardCap()) {
-      this.finalizeAtHardCap();
-      return this.getSnapshot();
-    }
-
     const clampedDt = Number.isFinite(realDtS) ? Math.min(MAX_FRAME_DT, Math.max(0, realDtS)) : 0;
+    const now = this.nowMs();
+    const elapsedMs = Math.max(0, now - this.lastFrameMs);
+    this.lastFrameMs = now;
+    if (this.phase === 'playing' && clampedDt > 0) {
+      this.activeRunMs += elapsedMs;
+      if (this.activeRunMs >= RUN_HARD_CAP_S * 1000) {
+        this.accumulator = 0;
+        this.failRound('TIME CAP — 60s REACHED');
+        this.roundTimeRemainingS = 0;
+        return this.getSnapshot();
+      }
+    }
     this.accumulator += clampedDt;
 
     while (this.accumulator + EPS >= FIXED_DT) {
@@ -464,7 +471,6 @@ export class MirrorBreachSimulation {
     this.detonationBonusTarget = 0;
     this.detonationBonusPaid = 0;
     this.nextDetonationTickS = 0;
-    this.fullBreachSettled = false;
     this.bannerText = null;
     this.demoWaypoints = [];
     this.setupRound(this.isAttract ? 2 : 1);
@@ -598,15 +604,7 @@ export class MirrorBreachSimulation {
     this.phase = 'detonating';
   }
 
-  private shouldTriggerHardCap(): boolean {
-    if (this.isAttract || this.runDeadlineMs === null) return false;
-    if (this.phase === 'ready' || this.phase === 'caught' || this.phase === 'summary') return false;
-    return this.nowMs() >= this.runDeadlineMs;
-  }
-
   private beginFullBreachBonus(): void {
-    if (this.fullBreachSettled) return;
-    this.fullBreachSettled = true;
     this.bankedScore *= 2;
     this.events.push({ type: 'full_breach', totalScore: this.bankedScore });
 
@@ -618,44 +616,6 @@ export class MirrorBreachSimulation {
     this.detonationBonusPaid = 0;
   }
 
-  private settleRemainingDetonationBonus(): void {
-    const delta = this.detonationBonusTarget - this.detonationBonusPaid;
-    if (delta > 0) {
-      this.detonationBonusPaid += delta;
-      this.bankedScore += delta;
-      this.events.push({
-        type: 'detonation_tick',
-        pointsAwarded: delta,
-        pos: this.arena.turretOrigin,
-      });
-    }
-  }
-
-  private finalizeAtHardCap(): void {
-    this.accumulator = 0;
-    if ((this.phase === 'hitstop' || this.phase === 'rewinding') && this.round === TOTAL_ROUNDS) {
-      this.beginFullBreachBonus();
-      this.settleRemainingDetonationBonus();
-      this.rewindProgress = 1;
-      this.detonationProgress = 1;
-      this.bannerText = 'FULL BREACH — ×2 BONUS';
-      this.phase = 'summary';
-      return;
-    }
-    if (this.phase === 'detonating') {
-      this.settleRemainingDetonationBonus();
-      this.detonationProgress = 1;
-      this.phase = 'summary';
-      return;
-    }
-    if (this.phase === 'hitstop' || this.phase === 'rewinding') {
-      this.bannerText = 'TIME CAP — 60s REACHED';
-      this.phase = 'caught';
-      return;
-    }
-    this.failRound('TIME CAP — 60s REACHED');
-    this.roundTimeRemainingS = 0;
-  }
 
   private stepDetonation(): void {
     this.detonationTimerS += FIXED_DT;
