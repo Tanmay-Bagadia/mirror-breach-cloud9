@@ -42,6 +42,17 @@ describe('session-locked callsigns and anti-spoofing', () => {
   const seed = '2026-12-26-15';
   const nextSeed = '2026-12-26-16';
 
+  it('rejects stale claims even when both tabs prevalidated the same tag', () => {
+    const store = new MemoryStorage();
+    for (const tag of ['ACE', 'P01']) {
+      expect(validateCallsign(tag, seed, store).ok).toBe(true);
+      expect(validateCallsign(tag, seed, store).ok).toBe(true);
+      expect(claimCallsign(seed, tag, store)).toBe(true);
+      expect(claimCallsign(seed, tag, store)).toBe(false);
+    }
+    expect(allocateNextBoothCallsign(seed, store)).toBe('P02');
+  });
+
   it('auto-assigns P01..P99 skipping claimed callsigns per hourly seed', () => {
     const store = new MemoryStorage();
     expect(allocateNextBoothCallsign(seed, store)).toBe('P01');

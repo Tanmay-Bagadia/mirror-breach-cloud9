@@ -1480,7 +1480,75 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     }
   });
 
+  it('serializes two Check-In tabs on the same seed and rechecks both ACE and auto P01 under lock', async () => {
+    const seed = '2026-12-26-15';
+    const confirmed: string[] = [];
+    const queued: Array<() => void> = [];
+    const locks = { request: (name: string, run: () => void) => {
+      expect(name).toBe(`mirror-breach:claimed:${seed}`);
+      return new Promise<void>(resolve => queued.push(() => { run(); resolve(); }));
+    } };
+    vi.stubGlobal('navigator', { locks });
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    try {
+      const tabs = [0, 1].map(() => {
+        const dom = makeFakeDom();
+        vi.stubGlobal('document', dom.doc);
+        const overlay = new CheckInOverlay(document.createElement('div'), {
+          onConfirm: session => confirmed.push(session.callsign), onCancel: vi.fn(),
+        });
+        return { overlay, input: dom.byClass.get('.checkin-input')!, error: dom.byClass.get('.checkin-error')! };
+      });
+      for (const value of ['ACE', '']) {
+        for (const { overlay, input } of tabs) {
+          overlay.open(seed);
+          input.value = value;
+          overlay.submitFromExternal();
+        }
+        expect(queued).toHaveLength(2);
+        for (const run of queued.splice(0)) run();
+        await Promise.resolve();
+        if (value) {
+          expect(confirmed).toEqual(['ACE']);
+          expect(tabs[1]!.error.textContent).toBe('CALLSIGN TAKEN — PICK ANOTHER');
+          expect(tabs[1]!.overlay.isVisible()).toBe(true);
+        }
+      }
+      expect(confirmed).toEqual(['ACE', 'P01', 'P02']);
+      const { overlay } = tabs[0]!;
+      overlay.open(seed);
+      overlay.submitFromExternal();
+      overlay.hide();
+      queued.shift()!();
+      expect(confirmed).toHaveLength(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps Check-In open when synchronous claim storage fails', () => {
+    const dom = makeFakeDom();
+    vi.stubGlobal('document', dom.doc);
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } });
+    try {
+      const onConfirm = vi.fn();
+      const overlay = new CheckInOverlay(document.createElement('div'), { onConfirm, onCancel: vi.fn() });
+      for (const value of ['ACE', '']) {
+        overlay.open('2026-12-26-15');
+        dom.byClass.get('.checkin-input')!.value = value;
+        overlay.submitFromExternal();
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(overlay.isVisible()).toBe(true);
+        expect(dom.byClass.get('.checkin-error')!.hidden).toBe(false);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('validates check-in callsigns, auto-saves sessions with PB dedup, and displays timeout/R4 copy accurately', () => {
+    vi.stubGlobal('navigator', {});
     const dom = makeFakeDom();
     const prevDoc = (globalThis as { document?: unknown }).document;
     const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
@@ -1745,6 +1813,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     } finally {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;
+      vi.unstubAllGlobals();
       if (prevStorage === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
       else (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
     }

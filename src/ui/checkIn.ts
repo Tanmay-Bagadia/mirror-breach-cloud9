@@ -1,6 +1,8 @@
 import {
   allocateNextBoothCallsign,
   CALLSIGN_FULL_MSG,
+  CALLSIGN_TAKEN_MSG,
+  CLAIMED_STORAGE_PREFIX,
   claimCallsign,
   cleanInitialsInput,
   createActiveSession,
@@ -22,6 +24,7 @@ export class CheckInOverlay {
   private readonly errorEl: HTMLElement;
 
   private isOpen = false;
+  private pending: symbol | null = null;
   private seedKey = '';
   private extraClaimed: ReadonlySet<string> = new Set();
 
@@ -67,6 +70,7 @@ export class CheckInOverlay {
     this.errorEl = this.backdrop.querySelector('.checkin-error')!;
 
     this.input.addEventListener('input', () => {
+      this.pending = null;
       const upper = cleanInitialsInput(this.input.value);
       if (this.input.value !== upper) {
         this.input.value = upper;
@@ -101,6 +105,7 @@ export class CheckInOverlay {
   }
 
   open(seedKey: string, extraClaimed?: ReadonlySet<string>): void {
+    this.pending = null;
     this.seedKey = seedKey;
     this.extraClaimed = extraClaimed ?? new Set();
     this.isOpen = true;
@@ -113,6 +118,7 @@ export class CheckInOverlay {
   }
 
   updateSeed(seedKey: string, extraClaimed?: ReadonlySet<string>): void {
+    if (seedKey !== this.seedKey) this.pending = null;
     this.seedKey = seedKey;
     if (extraClaimed) this.extraClaimed = extraClaimed;
     if (this.isOpen) this.refreshSeedMeta();
@@ -120,6 +126,7 @@ export class CheckInOverlay {
 
   hide(): void {
     if (!this.isOpen) return;
+    this.pending = null;
     this.isOpen = false;
     this.errorEl.hidden = true;
     this.errorEl.textContent = '';
@@ -154,13 +161,36 @@ export class CheckInOverlay {
   }
 
   private submit(): void {
+    if (!this.isOpen || this.pending) return;
+    const locks = globalThis.navigator?.locks;
+    if (!locks) return this.claimAndStart();
+
+    const request = this.pending = Symbol();
+    void locks.request(`${CLAIMED_STORAGE_PREFIX}${this.seedKey}`, () => {
+      if (this.pending !== request) return;
+      this.pending = null;
+      this.claimAndStart();
+    }).catch(() => {
+      if (this.pending !== request) return;
+      this.pending = null;
+      this.showError('CHECK-IN UNAVAILABLE — TRY AGAIN');
+    });
+  }
+
+  private claimAndStart(): void {
     const raw = this.input.value.trim();
-    let callsign: string | null = null;
+    let callsign: string;
     if (raw.length === 0) {
-      callsign = allocateNextBoothCallsign(this.seedKey, undefined, this.extraClaimed);
-      if (!callsign) {
-        this.showError(CALLSIGN_FULL_MSG);
-        return;
+      const skipped = new Set(this.extraClaimed);
+      while (true) {
+        const next = allocateNextBoothCallsign(this.seedKey, undefined, skipped);
+        if (!next) return this.showError(CALLSIGN_FULL_MSG);
+        if (claimCallsign(this.seedKey, next)) {
+          callsign = next;
+          break;
+        }
+        if (validateCallsign(next, this.seedKey).ok) return this.showError('CHECK-IN UNAVAILABLE — TRY AGAIN');
+        skipped.add(next);
       }
     } else {
       const checked = validateCallsign(raw, this.seedKey, undefined, this.extraClaimed);
@@ -170,9 +200,8 @@ export class CheckInOverlay {
         return;
       }
       callsign = checked.callsign;
+      if (!claimCallsign(this.seedKey, callsign)) return this.showError(CALLSIGN_TAKEN_MSG);
     }
-
-    claimCallsign(this.seedKey, callsign);
     const session = createActiveSession(callsign, this.seedKey);
     this.hide();
     this.callbacks.onConfirm(session);

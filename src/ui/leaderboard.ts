@@ -76,7 +76,7 @@ export const CALLSIGN_INVALID_MSG = 'ENTER 3 CHARACTERS (A–Z, 0–9)';
 export const CALLSIGN_FULL_MSG = 'AUTO IDS FULL — ENTER 3 CHARS';
 export const PERSONAL_BEST_KEPT_MSG = 'PERSONAL BEST KEPT';
 const STORAGE_PREFIX = 'mirror-breach:lb:';
-const CLAIMED_STORAGE_PREFIX = 'mirror-breach:claimed:';
+export const CLAIMED_STORAGE_PREFIX = 'mirror-breach:claimed:';
 const RIVAL_STORAGE_PREFIX = 'mirror-breach:rival:';
 
 const BLOCKED_CALLSIGNS = new Set([
@@ -272,7 +272,7 @@ export function claimCallsign(
   storage?: StorageLike | null,
 ): boolean {
   const valid = parseExactInitials(callsign);
-  if (!valid) return false;
+  if (!valid || isCallsignBlocked(valid)) return false;
   const store = resolveStorage(storage);
   if (!store) return false;
   try {
@@ -286,6 +286,7 @@ export function claimCallsign(
         }
       }
     }
+    if (existing.has(valid) || loadLeaderboard(seedKey, store).some(row => row.initials === valid)) return false;
     existing.add(valid);
     store.setItem(`${CLAIMED_STORAGE_PREFIX}${seedKey}`, JSON.stringify([...existing]));
     return true;
@@ -401,9 +402,6 @@ export function submitSessionScore(
 
   const nextBoard = sortLeaderboard([...current, candidate]);
   const persisted = saveLeaderboard(session.seedKey, nextBoard, storage);
-  if (persisted) {
-    claimCallsign(session.seedKey, session.callsign, storage);
-  }
   const rank = nextBoard.findIndex((row) => row.initials === session.callsign) + 1;
   return {
     status: 'saved_new',
