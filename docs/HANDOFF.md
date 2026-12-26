@@ -1,7 +1,7 @@
 # MIRROR BREACH — Rolling Task Context Handoff (Keep <= 40 Lines)
 
 ## Current State
-- **Last Completed Milestone:** Task 2 — Session-locked callsigns, anti-spoofing, booth-safe filter & auto-save PB dedup.
+- **Last Completed Milestone:** Task 4 — HUD `AGENT` title placement & `3.2s` combo decay for pillar-wait cover.
 - **Relay Baseline:** `npm run relay` PASS | `tsc --noEmit` | `vitest` 16 files / 225 tests | `vite build` | render guardrails.
 - **#20 DONE:** [README](../README.md) with [Play Live](https://tanmay-bagadia.github.io/mirror-breach-cloud9/), gameplay GIF and five screenshots in `docs/media/` only.
 - **#21 DONE:** [AI Showcase](AI_SHOWCASE.md) with WebStorm + Junie [plans](../.junie/plans/), commit evidence and blind QA (7.5/10 → 8.5/10).

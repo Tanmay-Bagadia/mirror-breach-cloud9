@@ -45,7 +45,7 @@
   - Player collision hurtbox = `75%` of visual diamond radius (`25%` inset).
   - Lethal laser sight-cone = `70%` of visual beam angular width (`42°` lethal core inside `60°` visual cone).
   - Moving faster than `40px/s` inside the outer `18°` visual fringe (or within `12px` of the cone edge outside the lethal core) triggers **`GRAZE +x1`**. Each turret or ghost requires a fringe exit and `0.45s` cooldown before paying again.
-  - Combo loses one level every `2.5s` of active play down to `x1`. Grazes (including Phase Graze), shards, shatters and Core pickups refresh the interval even at `x8`; hit-stop and rewind pause it.
+  - Combo loses one level every `3.2s` of active play down to `x1` (survives one routine pillar-wait turret pass). Grazes (including Phase Graze), shards, shatters and Core pickups refresh the interval even at `x8`; hit-stop and rewind pause it.
   - Escaping at `>= 35%` of the `120ms` lock-on awards **CLOSE CALL** (`500 × combo`) once per turret or individual ghost per round. Overlapping cones share one lock attributed to its first source.
 - **2D Ray-Cast Visibility Polygon (Zero Wall Clipping):**
   - Every ghost's `60°` laser cone MUST be clipped against all rectangular cover pillars using a 2D ray-vs-segment visibility polygon (casting rays to cone boundaries + pillar corners `±0.0001 rad` inside the cone). Lasers NEVER bleed through cover pillars.

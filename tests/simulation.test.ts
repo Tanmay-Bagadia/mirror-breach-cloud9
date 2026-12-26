@@ -184,7 +184,7 @@ describe('combo activity', () => {
     expect(step(1).comboMult).toBe(3);
   });
 
-  it('decays every 2.5 active seconds, preserving the remaining interval through rewind', () => {
+  it('decays every 3.2 active seconds, preserving the remaining interval through rewind', () => {
     const { sim, step } = fringeRun();
     sim['collectibles'][1]!.pos = sim.getSnapshot().playerPos;
     expect(step(1).comboMult).toBe(3);
@@ -194,16 +194,16 @@ describe('combo activity', () => {
     expect(step().phase).toBe('hitstop');
     expect(advanceThroughRewind(sim).snap.comboMult).toBe(3);
     sim['activeGhosts'] = [];
-    for (let i = 0; i < 59; i++) expect(step().comboMult).toBe(3);
+    for (let i = 0; i < 143; i++) expect(step().comboMult).toBe(3);
     expect(step().comboMult).toBe(2);
-    for (let i = 0; i < 299; i++) expect(step().comboMult).toBe(2);
+    for (let i = 0; i < 383; i++) expect(step().comboMult).toBe(2);
     expect(step().comboMult).toBe(1);
   });
 
   it.each(['core', 'shard', 'graze', 'phase_graze', 'shatter'] as const)('refreshes decay on %s at x8', (action) => {
     const { sim, step } = fringeRun();
     sim['comboMult'] = MAX_COMBO_MULT;
-    for (let i = 0; i < 240; i++) step();
+    for (let i = 0; i < 300; i++) step();
     if (action === 'shatter' || action === 'phase_graze') {
       sim['emitComboEvent']({ type: action, sourceId: 'ghost-1', pos: sim.getSnapshot().playerPos, points: 0, combo: 8 });
     } else {
@@ -211,7 +211,7 @@ describe('combo activity', () => {
       expect(step(action === 'graze' ? 1 : 0).events.length).toBeGreaterThan(0);
     }
     if (action === 'core') sim['turret'].pos = { x: -1000, y: -1000 };
-    for (let i = 0; i < 299; i++) expect(step().comboMult).toBe(8);
+    for (let i = 0; i < 383; i++) expect(step().comboMult).toBe(8);
     expect(step().comboMult).toBe(7);
   });
 });
