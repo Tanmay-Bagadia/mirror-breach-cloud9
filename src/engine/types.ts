@@ -21,7 +21,6 @@ export const PHASE_GRAZE_POINTS = 350;
 export const LOCK_ON_DURATION_S = 0.12;
 export const CLOSE_CALL_MIN_PROGRESS = 0.35;
 export const CLOSE_CALL_POINTS = 500;
-export const CLOSE_CALL_COOLDOWN_S = 1.0;
 export const VISUAL_CONE_DEG = 60;
 export const LETHAL_CONE_DEG = 42; // 70% of 60°
 export const CONE_RANGE_PX = 340;

@@ -4,7 +4,6 @@ import { classifyConeHit, computeRoundScore, movePlayerWithPillars } from './phy
 import { computeVisibilityCone } from './raycast';
 import { getHourlySeedKey } from './rng';
 import {
-  CLOSE_CALL_COOLDOWN_S,
   CLOSE_CALL_MIN_PROGRESS,
   CLOSE_CALL_POINTS,
   COMBO_DECAY_S,
@@ -338,7 +337,8 @@ export class MirrorBreachSimulation {
   private dashDir: Vec2 = { x: 1, y: 0 };
   private phaseGrazeAwardedThisDash = false;
   private lockOnTimerS = 0;
-  private closeCallCooldownS = 0;
+  private lockOnSourceId: string | null = null;
+  private readonly awardedCloseCalls = new Set<string>();
   private coreCollected = false;
   private collectibles: MutableCollectible[] = [];
   private turret!: MutableTurret;
@@ -503,7 +503,8 @@ export class MirrorBreachSimulation {
     this.dashDir = { x: 1, y: 0 };
     this.phaseGrazeAwardedThisDash = false;
     this.lockOnTimerS = 0;
-    this.closeCallCooldownS = 0;
+    this.lockOnSourceId = null;
+    this.awardedCloseCalls.clear();
     this.coreCollected = false;
     this.ghostLiveEmitted = false;
     this.recorder.reset();
@@ -665,7 +666,6 @@ export class MirrorBreachSimulation {
       this.bannerText = null;
     }
 
-    this.closeCallCooldownS = Math.max(0, this.closeCallCooldownS - FIXED_DT);
     if (input.dash && this.dashRemainingS <= EPS && this.dashCooldownRemainingS <= EPS) {
       const rawX = Number.isFinite(input.moveX) ? input.moveX : 0;
       const rawY = Number.isFinite(input.moveY) ? input.moveY : 0;
@@ -869,6 +869,8 @@ export class MirrorBreachSimulation {
       }
       if (hit === 'lethal') {
         inLethalCone = true;
+        // Overlapping beams share one lock, owned by the source that started it.
+        this.lockOnSourceId ??= source.id;
       } else if (hit === 'graze') {
         grazeSources.push(source);
       }
@@ -876,6 +878,7 @@ export class MirrorBreachSimulation {
 
     if (dashingThisTick) {
       this.lockOnTimerS = 0;
+      this.lockOnSourceId = null;
       return false;
     }
 
@@ -888,11 +891,12 @@ export class MirrorBreachSimulation {
       }
     } else {
       const prevProgress = this.lockOnTimerS / LOCK_ON_DURATION_S;
-      if (prevProgress + EPS >= CLOSE_CALL_MIN_PROGRESS && this.closeCallCooldownS <= 0) {
+      const sourceId = this.lockOnSourceId;
+      if (prevProgress + EPS >= CLOSE_CALL_MIN_PROGRESS && sourceId && !this.awardedCloseCalls.has(sourceId)) {
         const points = CLOSE_CALL_POINTS * this.comboMult;
         this.bankedScore += points;
         this.roundBonusScore += points;
-        this.closeCallCooldownS = CLOSE_CALL_COOLDOWN_S;
+        this.awardedCloseCalls.add(sourceId);
         this.events.push({
           type: 'close_call',
           pos: this.playerPos,
@@ -901,6 +905,7 @@ export class MirrorBreachSimulation {
         });
       }
       this.lockOnTimerS = 0;
+      this.lockOnSourceId = null;
     }
 
     if (this.distanceTo(this.prevPlayerPos) <= GRAZE_MIN_SPEED_PX_S * FIXED_DT + EPS) return false;

@@ -3,7 +3,6 @@ import { generateArena } from '../src/engine/arena';
 import { samplePingPongFrame } from '../src/engine/ghost';
 import { computeAttractInput, MirrorBreachSimulation } from '../src/engine/simulation';
 import {
-  CLOSE_CALL_COOLDOWN_S,
   CLOSE_CALL_MIN_PROGRESS,
   CLOSE_CALL_POINTS,
   CONE_RANGE_PX,
@@ -749,7 +748,49 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
     expect(snap.bankedScore - scoreBefore).toBe(PHASE_GRAZE_POINTS * comboBefore);
   });
 
-  it('replaces instant laser capture with 120ms lock-on grace window and awards CLOSE CALL with 1.0s anti-farm cooldown', () => {
+  it('pays exactly 500 × combo for repeated turret escapes and re-arms next round', () => {
+    const { sim, step } = fringeRun();
+    const escape = () => {
+      const turret = sim['turret'];
+      turret.pos = { x: 20, y: sim.getSnapshot().playerPos.y };
+      turret.sweepAmpDeg = 0;
+      turret.sweepCenterDeg = 0;
+      for (let i = 0; i < 6; i++) step();
+      turret.sweepCenterDeg = 90;
+      return step();
+    };
+    sim['comboMult'] = 3;
+    expect(escape().bankedScore).toBe(1500);
+    for (let i = 0; i < 130; i++) step();
+    expect(escape().bankedScore).toBe(1500);
+    expect(escape().events).not.toContainEqual(expect.objectContaining({ type: 'close_call' }));
+    sim['coreCollected'] = true;
+    sim['playerPos'] = sim.getSnapshot().arena.exit;
+    step();
+    const next = advanceThroughRewind(sim).snap;
+    expect(next.round).toBe(2);
+    expect(escape().bankedScore - next.bankedScore).toBe(1500);
+  });
+
+  it('allows separate close calls from two ghosts within one second', () => {
+    const { sim, step } = fringeRun();
+    sim['ghostTracks'] = ([1, 2] as const).map((roundOrigin) => ({
+      roundOrigin, durationS: 5, frames: [[roundOrigin * 100, 100, 90]],
+    }));
+    sim['setupRound'](3);
+    for (let i = 0; i < 150; i++) step();
+    const escape = (x: number) => {
+      sim['playerPos'] = { x, y: 100 };
+      for (let i = 0; i < 6; i++) step();
+      sim['playerPos'] = { x: 110, y: 620 };
+      return step().bankedScore;
+    };
+    expect(escape(100)).toBe(500);
+    expect(escape(200)).toBe(1000);
+    expect(escape(100)).toBe(1000);
+  });
+
+  it('allows 120ms lock-on grace and pays CLOSE CALL only on the first qualifying escape', () => {
     const sim = new MirrorBreachSimulation('2026-12-18-01');
     // Move into lethal turret cone until lock-on starts.
     let snap = moveIntoLethalTurretConeEdge(sim);
@@ -790,7 +831,7 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
     expect(earlyExit.snap.lockOnProgress).toBe(0);
     expect(earlyExit.snap.bankedScore).toBe(earlyScore);
 
-    // Verify CLOSE CALL reward when escaping after >= 0.35 lock-on, and 1.0s anti-farm cooldown.
+    // Verify CLOSE CALL reward when escaping after >= 0.35 lock-on.
     const sim2 = new MirrorBreachSimulation('2026-12-18-01');
     let s2 = moveIntoLethalTurretConeEdge(sim2);
     for (let i = 0; i < 10 && s2.lockOnProgress < CLOSE_CALL_MIN_PROGRESS; i++) {
@@ -811,7 +852,7 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
     expect(s2.lockOnProgress).toBe(0);
     expect(s2.bankedScore - scoreBefore).toBe(CLOSE_CALL_POINTS * comboBefore);
 
-    // Re-enter and escape again immediately (inside 1.0s cooldown): must NOT re-trigger CLOSE CALL.
+    // Re-enter and escape again immediately: must NOT re-trigger CLOSE CALL.
     const escapedStart = s2.totalTimeElapsedS;
     s2 = moveIntoLethalTurretConeEdge(sim2);
     for (let i = 0; i < 10 && s2.lockOnProgress < CLOSE_CALL_MIN_PROGRESS; i++) {
@@ -819,11 +860,11 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
     }
     const farmedExit = escapeRadiallyOut(sim2);
     s2 = farmedExit.snap;
-    expect(s2.totalTimeElapsedS - escapedStart).toBeLessThan(CLOSE_CALL_COOLDOWN_S);
+    expect(s2.totalTimeElapsedS - escapedStart).toBeLessThan(1);
     expect(farmedExit.closeCalls).toBe(0);
 
-    // Wait past the 1.0s cooldown and verify CLOSE CALL can trigger again cleanly.
-    while (s2.totalTimeElapsedS - escapedStart <= CLOSE_CALL_COOLDOWN_S + 0.05 && s2.phase === 'playing') {
+    // Even after the former 1.0s cooldown, the turret cannot pay again.
+    while (s2.totalTimeElapsedS - escapedStart <= 1.05 && s2.phase === 'playing') {
       const tRad = (s2.turret.angleDeg * Math.PI) / 180;
       const safePt = {
         x: s2.turret.pos.x - Math.cos(tRad) * 200,
@@ -836,7 +877,7 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
       s2 = sim2.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
     }
     const secondExit = escapeRadiallyOut(sim2);
-    expect(secondExit.closeCalls).toBe(1);
+    expect(secondExit.closeCalls).toBe(0);
   });
 
   it('spawns 3 optional Risk Shards awarding +300 x mult and capping combo at x8', () => {
