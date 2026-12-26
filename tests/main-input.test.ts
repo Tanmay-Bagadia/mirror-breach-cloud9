@@ -23,6 +23,7 @@ async function setupHarness(options: {
   let typingInitials = false;
   const audioCalls = { toggles: 0, resets: 0 };
   const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
+  const documentListeners = new Map<string, () => void>();
   const canvasListeners = new Map<string, () => void>();
   const stageListeners = new Map<string, (event: unknown) => void>();
   const frames: FrameRequestCallback[] = [];
@@ -61,6 +62,8 @@ async function setupHarness(options: {
     clientHeight: options.frameHeight ?? 640,
   };
   const documentStub = {
+    hidden: false,
+    addEventListener: (type: string, listener: () => void) => documentListeners.set(type, listener),
     activeElement: null as { matches: (selector: string) => boolean; blur: () => void } | null,
     getElementById: (id: string) => {
       if (id === 'game') return canvas;
@@ -187,6 +190,10 @@ async function setupHarness(options: {
     cleanup,
     windowStub,
     documentStub,
+    setHidden: (hidden: boolean) => {
+      documentStub.hidden = hidden;
+      documentListeners.get('visibilitychange')?.();
+    },
     padFrame: (axes: number[], pressed: number[] = []) => {
       pads[1] = {
         connected: true, axes,
@@ -526,6 +533,34 @@ it('applies proof grace only to an open run card', async () => {
     expect(harness.rendered.snapshot?.isAttract).toBe(true);
   } finally {
     await harness.cleanup();
+  }
+});
+
+it.each([false, true])('resumes after 90s hidden without lost time or stale input (hidden frame: %s)', async (hiddenFrame) => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    h.startFromAttract();
+    const before = h.padFrame([]);
+    for (const code of ['KeyD', 'Space']) {
+      h.windowListeners.get('keydown')!({ code, preventDefault() {} } as KeyboardEvent);
+    }
+    h.setHidden(true);
+    if (hiddenFrame) {
+      h.setNow(45_016);
+      h.frames.shift()?.(45_016);
+      expect(h.rendered.snapshot?.totalTimeElapsedS).toBe(before.totalTimeElapsedS);
+    }
+    h.setNow(90_016);
+    h.setHidden(false);
+    const after = h.padFrame([]);
+    expect(after.phase).toBe('playing');
+    expect(after.roundTimeRemainingS).toBeCloseTo(before.roundTimeRemainingS - 2 / 120, 6);
+    expect(after.playerPos).toEqual(before.playerPos);
+    expect(after.isDashing).toBe(false);
+    expect(h.padFrame([1, 0]).playerPos.x).toBeGreaterThan(before.playerPos.x);
+  } finally {
+    await h.cleanup();
   }
 });
 

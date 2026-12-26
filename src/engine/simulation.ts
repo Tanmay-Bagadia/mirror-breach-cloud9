@@ -373,7 +373,7 @@ export class MirrorBreachSimulation {
     this.isAttract = false;
     this.attractFailures = 0;
     this.resetRunState();
-    this.lastFrameMs = this.nowMs();
+    this.resetFrameClock();
     this.activeRunMs = 0;
     this.phase = 'playing';
   }
@@ -386,6 +386,10 @@ export class MirrorBreachSimulation {
     this.attractFailures = 0;
     this.resetRunState();
     this.phase = 'attract';
+  }
+
+  resetFrameClock(): void {
+    this.lastFrameMs = this.nowMs();
   }
 
   stepFrame(realDtS: number, input: InputState): EngineSnapshot {

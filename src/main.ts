@@ -225,9 +225,18 @@ window.addEventListener('keyup', (event: KeyboardEvent) => {
   heldKeys.delete(event.code);
 });
 
-window.addEventListener('blur', () => {
+function clearInput(): void {
   heldKeys.clear();
   dashQueued = false;
+}
+
+window.addEventListener('blur', clearInput);
+document.addEventListener('visibilitychange', () => {
+  clearInput();
+  if (!document.hidden) {
+    lastWallMs = performance.now();
+    sim.resetFrameClock();
+  }
 });
 
 stageRoot.addEventListener('input', () => {
@@ -256,6 +265,10 @@ canvas.addEventListener('pointerdown', () => {
 });
 
 function tick(_rafNowMs: number): void {
+  if (document.hidden) {
+    requestAnimationFrame(tick);
+    return;
+  }
   const wallNowMs = performance.now();
   const rawDtS = (wallNowMs - lastWallMs) / 1000;
   lastWallMs = wallNowMs;
