@@ -74,6 +74,20 @@ export interface GhostTrack {
   readonly dashFrames?: readonly boolean[];
 }
 
+export interface RivalReplay {
+  readonly initials: string;
+  readonly tracks: readonly GhostTrack[];
+}
+
+export interface RivalGhostSnapshot {
+  readonly initials: string;
+  readonly pos: Vec2;
+  readonly track: GhostTrack;
+  readonly elapsedS: number;
+  readonly alpha: number;
+  readonly finished: boolean;
+}
+
 export interface ActiveGhost {
   readonly id: string;
   readonly roundOrigin: RoundNumber;
@@ -131,6 +145,7 @@ export type SimulationEvent =
   | { type: 'shatter'; sourceId: string; pos: Vec2; points: number; combo: number }
   | { type: 'close_call'; pos: Vec2; points: number; combo: number }
   | { type: 'round_clear'; round: RoundNumber; bankedPoints: number; secondsLeft: number }
+  | { type: 'rival_ahead'; round: RoundNumber; pos: Vec2 }
   | { type: 'rewind_start'; round: RoundNumber }
   | { type: 'ghost_live'; round: RoundNumber }
   | { type: 'player_caught'; round: RoundNumber; pos: Vec2 }
@@ -164,6 +179,7 @@ export interface EngineSnapshot {
   readonly collectibles: readonly CollectibleEntity[];
   readonly ghosts: readonly ActiveGhost[];
   readonly ghostTracks: readonly GhostTrack[];
+  readonly rivalGhost?: RivalGhostSnapshot | null;
   readonly turret: TurretState;
   readonly rewindProgress: number; // 0..1 during 'rewinding'
   readonly rewindPath: readonly GhostTuple[];

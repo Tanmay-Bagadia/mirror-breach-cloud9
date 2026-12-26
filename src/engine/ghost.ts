@@ -93,7 +93,11 @@ export function samplePingPongFrame(track: GhostTrack, elapsedS: number): GhostS
   return { ...sample, angleDeg: normalizeAngleDeg(recorded + SENTRY_SWEEP_DEG * Math.sin(phase)) };
 }
 
-function sampleRecordedFrame(track: GhostTrack, elapsedS: number): GhostSample {
+export function sampleOneShotFrame(track: GhostTrack, elapsedS: number): GhostSample {
+  return sampleRecordedFrame(track, elapsedS, false);
+}
+
+function sampleRecordedFrame(track: GhostTrack, elapsedS: number, pingPong = true): GhostSample {
   const frames = track.frames;
   const count = frames.length;
   if (count === 0) {
@@ -111,12 +115,11 @@ function sampleRecordedFrame(track: GhostTrack, elapsedS: number): GhostSample {
 
   const safeElapsed = Math.max(0, elapsedS);
   const cycleDurationS = track.durationS * 2;
-  const phaseS = Number.isFinite(cycleDurationS) ? safeElapsed % cycleDurationS : safeElapsed;
-  const reversing = phaseS >= track.durationS;
-  const localT = Math.max(
-    0,
-    Math.min(1, reversing ? 2 - phaseS / track.durationS : phaseS / track.durationS),
-  );
+  const phaseS = pingPong
+    ? Number.isFinite(cycleDurationS) ? safeElapsed % cycleDurationS : safeElapsed
+    : Math.min(safeElapsed, track.durationS);
+  const reversing = pingPong && phaseS >= track.durationS;
+  const localT = Math.max(0, Math.min(1, reversing ? 2 - phaseS / track.durationS : phaseS / track.durationS));
 
   const maxIdx = count - 1;
   const scaled = localT * maxIdx;

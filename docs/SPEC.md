@@ -61,6 +61,7 @@
 - **Attract Mode:** The `12s` idle timeout never interrupts live play. An abandoned round expires at `15s`, then the proof card returns to the AI demo and Top 5 leaderboard after `40s` idle.
   - At `1366×768`, the compact Top 5 sits midway down the right edge, clear of all four spawn and exit markers.
 - **10-Foot HUD:** Top bar occupies `>= 12%` viewport height with `>= 48px` timer/score typography and a live `YOU vs #1 BOOTH` pace bar.
+- **Hourly #1 Rival Ghost (I1):** After initials submission, a new rank #1 stores `{ initials, score, tracks }` for its cleared rounds under `mirror-breach:rival:${seedKey}`; the existing `mirror-breach:lb:${seedKey}` schema remains unchanged. Rival tracks omit dash flags, downsample to `15Hz`, and stay below `15KB`; unavailable, corrupt or quota-blocked rival storage never blocks Top 5 writes. On player-run start, the matching round replays once as a matte-gold hollow diamond with a faint breadcrumb and `#1 ${initials}` tag, then fades as `FIN` at the exit. It has no cone, collision, graze, close-call, shatter, scoring or attract-AI effect; clearing faster than the rival emits `AHEAD OF #1`.
 - **End-of-Run Viral Proof Card:** Displays exact delta to the next leaderboard rank (*"Only 420 pts behind #3!"*), a 1-click spoiler-free 5-line emoji **Run-Story Grid** (encoding round clears, grazes, and time), and a dynamically generated **QR Code** (using a tiny zero-dep JS QR encoder) encoding the player's result card URL.
 
 ## 7. Required Vitest Unit Tests (`tests/`)

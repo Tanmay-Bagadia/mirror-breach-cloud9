@@ -87,6 +87,21 @@ describe('render invariants', () => {
     expect(renderer).toContain("this.triggerFeedback('medium'");
   });
 
+  it('renders the hourly #1 pacer as a gold blueprint marker, never a lethal ghost', () => {
+    const renderer = readFileSync(new URL('renderer.ts', RENDER_DIR), 'utf8');
+    expect(renderer).toContain('private drawRivalGhost(');
+    const start = renderer.indexOf('private drawRivalGhost(');
+    const end = renderer.indexOf('\n  private ', start + 1);
+    const marker = renderer.slice(start, end);
+    expect(marker).toContain('#D99200');
+    expect(marker).toContain('rgba(217, 146, 0, 0.35)');
+    expect(marker).toContain('FIN');
+    expect(marker).toContain('#1 ${rival.initials}');
+    expect(marker).not.toContain('drawGhost(');
+    expect(marker).not.toContain('drawLaserCone(');
+    expect(renderer).toContain('AHEAD OF #1');
+  });
+
   it('insets the mobile arena border and dims the shared header', () => {
     const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
     const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));

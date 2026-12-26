@@ -15,6 +15,7 @@ import { InactivityTracker, maybeRefreshAttractSeed, PROOF_IDLE_MS } from './ui/
 import { HudOverlay } from './ui/hud';
 import {
   loadLeaderboard,
+  loadRivalRun,
   parseSharedResult,
   type LeaderboardEntry,
 } from './ui/leaderboard';
@@ -131,7 +132,7 @@ function readPlayerInput(): InputState {
 function instantRestart(): void {
   proofCard.hide();
   const seedKey = getHourlySeedKey();
-  sim.startRun(seedKey);
+  sim.startRun(seedKey, loadRivalRun(seedKey) ?? undefined);
   hitStop.reset(1);
   renderer.resetEffects();
   sound.resetRunState();

@@ -1,4 +1,13 @@
-import { TOTAL_ROUNDS, type RoundHistoryEntry, type RoundNumber } from '../engine/types';
+import {
+  MAX_GHOST_FRAMES,
+  ROUND_DURATION_S,
+  TOTAL_ROUNDS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  type GhostTrack,
+  type RoundHistoryEntry,
+  type RoundNumber,
+} from '../engine/types';
 import { formatSeconds } from '../time';
 
 export interface LeaderboardEntry {
@@ -24,15 +33,23 @@ export interface SharedResult {
   readonly grazes: number;
 }
 
+export interface RivalRun {
+  readonly initials: string;
+  readonly score: number;
+  readonly tracks: readonly GhostTrack[];
+}
+
 const SEED_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})$/;
 const INITIALS_RE = /^[A-Z0-9]{3}$/;
 const UINT_RE = /^\d+$/;
 const MAX_SHARED_SCORE = 1_000_000;
 const MAX_SHARED_GRAZES = 999;
+const MAX_RIVAL_PAYLOAD_CHARS = 15_000;
 
 export const LEADERBOARD_LIMIT = 5;
 export const EMPTY_LEADERBOARD_TEXT = 'NO BREACHES YET — CLAIM #1';
 const STORAGE_PREFIX = 'mirror-breach:lb:';
+const RIVAL_STORAGE_PREFIX = 'mirror-breach:rival:';
 
 export function cleanInitialsInput(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
@@ -149,6 +166,92 @@ export function saveLeaderboard(
   if (!store) return false;
   try {
     store.setItem(`${STORAGE_PREFIX}${seedKey}`, JSON.stringify(sortLeaderboard(board)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidRivalTrack(value: unknown, index: number): value is GhostTrack {
+  if (!value || typeof value !== 'object') return false;
+  const track = value as Record<string, unknown>;
+  const frames = track['frames'];
+  return (
+    track['roundOrigin'] === index + 1 &&
+    typeof track['durationS'] === 'number' &&
+    Number.isFinite(track['durationS']) &&
+    track['durationS'] >= 0 &&
+    track['durationS'] <= ROUND_DURATION_S &&
+    Array.isArray(frames) &&
+    frames.length > 0 &&
+    frames.length <= MAX_GHOST_FRAMES &&
+    frames.every((frame) =>
+      Array.isArray(frame) &&
+      frame.length === 3 &&
+      frame.every((n) => Number.isInteger(n) && Number.isFinite(n)) &&
+      frame[0] >= -WORLD_WIDTH && frame[0] <= WORLD_WIDTH * 2 &&
+      frame[1] >= -WORLD_HEIGHT && frame[1] <= WORLD_HEIGHT * 2 &&
+      frame[2] >= -720 && frame[2] <= 720
+    )
+  );
+}
+
+function isValidRivalRun(value: unknown): value is RivalRun {
+  if (!value || typeof value !== 'object') return false;
+  const run = value as Record<string, unknown>;
+  const tracks = run['tracks'];
+  return (
+    Object.keys(run).sort().join(',') === 'initials,score,tracks' &&
+    typeof run['initials'] === 'string' &&
+    INITIALS_RE.test(run['initials']) &&
+    typeof run['score'] === 'number' &&
+    Number.isInteger(run['score']) &&
+    run['score'] >= 0 &&
+    run['score'] <= MAX_SHARED_SCORE &&
+    Array.isArray(tracks) &&
+    tracks.length <= TOTAL_ROUNDS &&
+    tracks.every((track, index) => isValidRivalTrack(track, index))
+  );
+}
+
+export function loadRivalRun(seedKey: string, storage?: StorageLike | null): RivalRun | null {
+  const store = resolveStorage(storage);
+  if (!store || !SEED_KEY_RE.test(seedKey)) return null;
+  try {
+    const raw = store.getItem(`${RIVAL_STORAGE_PREFIX}${seedKey}`);
+    if (!raw || raw.length >= MAX_RIVAL_PAYLOAD_CHARS) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isValidRivalRun(parsed)) return null;
+    return {
+      initials: parsed.initials,
+      score: parsed.score,
+      tracks: parsed.tracks.map(({ roundOrigin, durationS, frames }) => ({
+        roundOrigin,
+        durationS,
+        frames,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRivalRun(seedKey: string, rival: RivalRun, storage?: StorageLike | null): boolean {
+  const store = resolveStorage(storage);
+  if (!store || !SEED_KEY_RE.test(seedKey) || !isValidRivalRun(rival)) return false;
+  const compact: RivalRun = {
+    initials: rival.initials,
+    score: rival.score,
+    tracks: rival.tracks.map(({ roundOrigin, durationS, frames }) => ({
+      roundOrigin,
+      durationS,
+      frames: frames.filter((_, index) => index % 2 === 0),
+    })),
+  };
+  const payload = JSON.stringify(compact);
+  if (payload.length >= MAX_RIVAL_PAYLOAD_CHARS) return false;
+  try {
+    store.setItem(`${RIVAL_STORAGE_PREFIX}${seedKey}`, payload);
     return true;
   } catch {
     return false;

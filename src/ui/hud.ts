@@ -184,6 +184,9 @@ export class HudOverlay {
       this.paceLabel.textContent = recordScore === undefined
         ? `${score.toLocaleString('en-US')} PTS`
         : `${score.toLocaleString('en-US')} / ${target.toLocaleString('en-US')}`;
+    } else if (snapshot.rivalGhost) {
+      this.paceTitle.textContent = `PACING #1 ${snapshot.rivalGhost.initials}`;
+      this.paceLabel.textContent = `${score.toLocaleString('en-US')} / ${target.toLocaleString('en-US')}`;
     } else if (recordScore === undefined) {
       this.paceTitle.textContent = 'VAULT RECORD: UNCLAIMED';
       this.paceLabel.textContent = `${score.toLocaleString('en-US')} PTS`;

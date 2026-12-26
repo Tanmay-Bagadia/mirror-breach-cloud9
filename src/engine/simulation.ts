@@ -1,5 +1,5 @@
 import { generateArena } from './arena';
-import { GhostRecorder, sampleGhostDashState, samplePingPongFrame } from './ghost';
+import { GhostRecorder, sampleGhostDashState, sampleOneShotFrame, samplePingPongFrame } from './ghost';
 import { classifyConeHit, computeRoundScore, movePlayerWithPillars } from './physics';
 import { computeVisibilityCone } from './raycast';
 import { getHourlySeedKey } from './rng';
@@ -40,6 +40,8 @@ import {
   type GhostTuple,
   type InputState,
   type Rect,
+  type RivalGhostSnapshot,
+  type RivalReplay,
   type RoundHistoryEntry,
   type RoundNumber,
   type SimulationEvent,
@@ -59,6 +61,7 @@ const SHATTER_FRONT_ARC_DEG = 21;
 const SHATTER_POINTS = 400;
 const SHATTER_DISABLED_S = 2.5;
 const BANNER_DURATION_S = 2.5;
+const RIVAL_FIN_FADE_S = 0.75;
 const DETONATION_LEFTOVER_PTS_PER_S = 50;
 const DETONATION_TICK_INTERVAL_S = 0.25;
 const DEMO_GRID_CELL = 40;
@@ -358,6 +361,7 @@ export class MirrorBreachSimulation {
   private turret!: MutableTurret;
   private ghostTracks: GhostTrack[] = [];
   private activeGhosts: MutableGhost[] = [];
+  private rivalRun: RivalReplay | null = null;
   private ghostLiveEmitted = false;
   private recorder = new GhostRecorder();
 
@@ -384,11 +388,12 @@ export class MirrorBreachSimulation {
     this.startRun(this.seedKey);
   }
 
-  startRun(seedKey?: string): void {
+  startRun(seedKey?: string, rivalRun?: RivalReplay): void {
     if (seedKey !== undefined) {
       this.seedKey = seedKey;
     }
     this.isAttract = false;
+    this.rivalRun = rivalRun ?? null;
     this.attractFailures = 0;
     this.resetRunState();
     this.resetFrameClock();
@@ -401,6 +406,7 @@ export class MirrorBreachSimulation {
       this.seedKey = seedKey;
     }
     this.isAttract = true;
+    this.rivalRun = null;
     this.attractFailures = 0;
     this.resetRunState();
     this.phase = 'attract';
@@ -458,6 +464,7 @@ export class MirrorBreachSimulation {
       collectibles: this.collectibles.map((c) => ({ ...c })),
       ghosts: this.activeGhosts.map((g): ActiveGhost => ({ ...g })),
       ghostTracks: this.ghostTracks.slice(),
+      rivalGhost: this.getRivalGhostSnapshot(),
       turret: { ...this.turret } satisfies TurretState,
       rewindProgress: this.rewindProgress,
       rewindPath: this.rewindPath,
@@ -472,6 +479,25 @@ export class MirrorBreachSimulation {
         this.isAttract && this.demoWaypoints.length > 0 ? this.demoWaypoints.slice() : undefined,
       history: this.history.slice(),
       events: this.events.slice(),
+    };
+  }
+
+  private getRivalGhostSnapshot(): RivalGhostSnapshot | null {
+    if (this.isAttract || !this.rivalRun) return null;
+    const track = this.rivalRun.tracks[this.round - 1];
+    if (!track || track.frames.length === 0 || !Number.isFinite(track.durationS) || track.durationS <= 0) return null;
+
+    const finished = this.roundElapsedS >= track.durationS;
+    const alpha = finished ? Math.max(0, 1 - (this.roundElapsedS - track.durationS) / RIVAL_FIN_FADE_S) : 1;
+    if (alpha <= 0) return null;
+
+    return {
+      initials: this.rivalRun.initials,
+      pos: finished ? this.arena.exit : sampleOneShotFrame(track, this.roundElapsedS).pos,
+      track,
+      elapsedS: Math.min(this.roundElapsedS, track.durationS),
+      alpha,
+      finished,
     };
   }
 
@@ -884,6 +910,10 @@ export class MirrorBreachSimulation {
       bankedPoints: roundTotalPoints,
       secondsLeft: this.roundTimeRemainingS,
     });
+    const rivalTrack = this.rivalRun?.tracks[this.round - 1];
+    if (rivalTrack && this.roundElapsedS + EPS < rivalTrack.durationS) {
+      this.events.push({ type: 'rival_ahead', round: this.round, pos: this.playerPos });
+    }
 
     this.bannerText = null;
     this.hitstopTimerS = 0;

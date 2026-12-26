@@ -1021,6 +1021,66 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
   });
 });
 
+describe('hourly #1 rival ghost', () => {
+  it('stays cosmetic and cannot kill, graze, shatter or score when overlapping the player', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    const spawn = sim.getSnapshot().arena.spawn;
+    sim.startRun('2026-12-18-01', {
+      initials: 'ACE',
+      tracks: [{ roundOrigin: 1, durationS: 15, frames: [[spawn.x, spawn.y, 0]] }],
+    });
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    sim['collectibles'] = [];
+
+    let snap = sim.getSnapshot();
+    const events: SimulationEvent[] = [];
+    for (let i = 0; i < 180; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0, dash: i === 0 });
+      events.push(...snap.events);
+    }
+
+    expect(snap.rivalGhost).toMatchObject({ initials: 'ACE' });
+    expect(snap.phase).toBe('playing');
+    expect(snap.lockOnProgress).toBe(0);
+    expect(snap.bankedScore).toBe(0);
+    expect(events.some((event) => ['player_caught', 'graze', 'phase_graze', 'close_call', 'shatter'].includes(event.type))).toBe(false);
+
+    sim.startAttractMode('2026-12-18-01');
+    expect(sim.getSnapshot().rivalGhost).toBeNull();
+  });
+
+  it('finishes at the exit and fades instead of ping-ponging after the rival track ends', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    sim.startRun('2026-12-18-01', {
+      initials: 'ACE',
+      tracks: [{ roundOrigin: 1, durationS: 0.5, frames: [[200, 200, 0], [400, 200, 0]] }],
+    });
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    sim['activeGhosts'] = [];
+    sim['collectibles'] = [];
+
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 62; i++) snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+
+    expect(snap.rivalGhost).toMatchObject({ initials: 'ACE', finished: true, pos: snap.arena.exit });
+    for (let i = 0; i < 92; i++) snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    expect(snap.rivalGhost).toBeNull();
+  });
+
+  it('announces a faster round clear than the rival track', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    sim.startRun('2026-12-18-01', {
+      initials: 'ACE',
+      tracks: [{ roundOrigin: 1, durationS: 15, frames: [[300, 300, 0]] }],
+    });
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    sim['activeGhosts'] = [];
+
+    const { events } = clearCurrentRound(sim);
+    expect(events.some((event) => event.type === 'rival_ahead')).toBe(true);
+  });
+});
+
 describe('Core breach state', () => {
   it('reverses and accelerates the turret sweep continuously on Core pickup', () => {
     const sim = new MirrorBreachSimulation('2026-12-18-01');

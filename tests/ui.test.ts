@@ -15,6 +15,8 @@ import {
   parseSharedResult,
   qualifiesForTop5,
   resolveShareBaseUrl,
+  loadRivalRun,
+  saveRivalRun,
   sanitizeInitials,
   saveLeaderboard,
   type LeaderboardEntry,
@@ -87,6 +89,40 @@ describe('booth leaderboard & share helpers', () => {
     expect(loadLeaderboard('2026-12-25-09', storage)[0]?.score).toBe(15500);
     // Different hourly seed remains completely empty.
     expect(loadLeaderboard('2026-12-25-10', storage)).toEqual([]);
+  });
+
+  it('stores only compact rival data under its seed key and ignores missing or corrupt replay data', () => {
+    const storage = new MemoryStorage();
+    const seedKey = '2026-12-25-09';
+    const tracks = [1, 2, 3, 4].map((round) => ({
+      roundOrigin: round as 1 | 2 | 3 | 4,
+      durationS: 15,
+      frames: Array.from({ length: 451 }, (_, i) => [i % 1280, i % 720, i % 360] as const),
+      dashFrames: Array.from({ length: 451 }, (_, i) => i % 2 === 0),
+    }));
+
+    expect(typeof loadRivalRun).toBe('function');
+    expect(typeof saveRivalRun).toBe('function');
+    expect(loadRivalRun(seedKey, storage)).toBeNull();
+    expect(saveRivalRun(seedKey, { initials: 'ACE', score: 12000, tracks }, storage)).toBe(true);
+    const raw = storage.getItem(`mirror-breach:rival:${seedKey}`)!;
+    const saved = JSON.parse(raw) as { initials: string; score: number; tracks: Array<Record<string, unknown> & { frames: unknown[] }> };
+    expect(raw.length).toBeLessThan(15_000);
+    expect(Object.keys(saved).sort()).toEqual(['initials', 'score', 'tracks']);
+    expect(saved.tracks).toHaveLength(4);
+    expect(saved.tracks[0]?.frames).toHaveLength(226);
+    expect(saved.tracks[0]).not.toHaveProperty('dashFrames');
+    expect(loadRivalRun(seedKey, storage)).toMatchObject({ initials: 'ACE', score: 12000 });
+    const deniedStorage: StorageLike = {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('denied'); },
+    };
+    expect(loadRivalRun(seedKey, deniedStorage)).toBeNull();
+
+    storage.setItem(`mirror-breach:rival:${seedKey}`, '{corrupt');
+    expect(loadRivalRun(seedKey, storage)).toBeNull();
+    storage.setItem(`mirror-breach:rival:${seedKey}`, `${JSON.stringify({ initials: 'ACE', score: 1, tracks: [] })}${' '.repeat(15_000)}`);
+    expect(loadRivalRun(seedKey, storage)).toBeNull();
   });
 
   it('computes rank delta strings and top-5 qualification accurately', () => {
@@ -949,6 +985,31 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     }
   });
 
+  it('labels the live hourly leader as the pacer without changing attract-mode copy', () => {
+    const dom = makeFakeDom();
+    vi.stubGlobal('document', dom.doc);
+    try {
+      const root = document.createElement('div');
+      const hud = new HudOverlay(root, root, { onToggleMute: vi.fn(), onStartFromAttract: vi.fn() });
+      const arena = generateArena('2026-12-25-09', 1);
+      const rivalGhost = {
+        initials: 'ACE',
+        pos: arena.spawn,
+        track: { roundOrigin: 1 as const, durationS: 15, frames: [[110, 140, 0] as const] },
+        elapsedS: 2,
+        alpha: 1,
+        finished: false,
+      };
+
+      hud.update(makeSnapshot({ rivalGhost }), [], false);
+      expect(dom.byClass.get('.hud-pace-title')?.textContent).toBe('PACING #1 ACE');
+      hud.update(makeSnapshot({ isAttract: true, phase: 'attract', rivalGhost }), [], false);
+      expect(dom.byClass.get('.hud-pace-title')?.textContent).toBe('DEMO PACE');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('dismisses the read-only snapshot to watch the demo without requesting play', () => {
     const dom = makeFakeDom();
     vi.stubGlobal('document', dom.doc);
@@ -1615,6 +1676,62 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
     } finally {
       (globalThis as { document?: unknown }).document = prevDoc;
       (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  });
+
+  it('saves the submitted #1 replay independently so a rival quota error cannot block Top 5', () => {
+    const dom = makeFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    const storage = new MemoryStorage();
+    let rivalWrites = 0;
+    (globalThis as { document?: unknown }).document = dom.doc;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key.startsWith('mirror-breach:rival:')) {
+          rivalWrites += 1;
+          throw new Error('QuotaExceededError');
+        }
+        storage.setItem(key, value);
+      },
+    };
+
+    try {
+      const card = new ProofCardOverlay(dom.makeEl('div') as unknown as HTMLElement, {
+        onRetry: () => {},
+        onLeaderboardUpdated: () => {},
+      });
+      const tracks = [1, 2, 3, 4].map((round) => ({
+        roundOrigin: round as 1 | 2 | 3 | 4,
+        durationS: 6,
+        frames: [[round * 100, round * 100, 0] as const],
+        dashFrames: [round % 2 === 0],
+      }));
+      card.show(makeSnapshot({
+        phase: 'summary',
+        round: 4,
+        history: [1, 2, 3, 4].map((round) => ({
+          round: round as 1 | 2 | 3 | 4,
+          cleared: true,
+          secondsRemaining: 8,
+          grazes: 0,
+          shardsCollected: 0,
+          bankedScore: 3750,
+        })),
+        ghostTracks: tracks,
+      }), []);
+      dom.byClass.get('.proof-initials-input')!.value = 'ACE';
+      dom.byClass.get('.proof-save-btn')!.dispatch('click');
+
+      expect(storage.getItem('mirror-breach:lb:2026-12-25-09')).not.toBeNull();
+      expect(rivalWrites).toBe(1);
+      expect(dom.byClass.get('.proof-saved-note')?.textContent).toContain('SAVED ACE');
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+      if (prevStorage === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+      else (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
     }
   });
 });

@@ -11,6 +11,7 @@ import {
   type CollectibleEntity,
   type EngineSnapshot,
   type GhostTuple,
+  type RivalGhostSnapshot,
   type RoundNumber,
   type SimulationEvent,
   type TurretState,
@@ -347,6 +348,7 @@ export class CanvasRenderer {
         squash,
       );
     }
+    if (snapshot.rivalGhost) this.drawRivalGhost(ctx, snapshot.rivalGhost);
 
     // 9. Round 4 Full Breach 3s detonation cascade
     if (snapshot.phase === 'detonating') {
@@ -502,6 +504,9 @@ export class CanvasRenderer {
           this.particles.spawnBurst(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 18, PALETTE.blue, 200, 0.46);
           // Simulation natively enters its 45ms 'hitstop' phase on round_clear.
           this.triggerFeedback('large', isAttract, false);
+          break;
+        case 'rival_ahead':
+          this.popups.spawn(ev.pos.x, ev.pos.y - 36, 'AHEAD OF #1', PALETTE.gold, 0.9, PALETTE.ink);
           break;
         case 'rewind_start':
           this.ribbon.clear();
@@ -732,6 +737,65 @@ export class CanvasRenderer {
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  private drawRivalGhost(ctx: CanvasRenderingContext2D, rival: RivalGhostSnapshot): void {
+    const { x, y } = rival.pos;
+    ctx.save();
+    ctx.globalAlpha = rival.alpha;
+
+    if (rival.finished) {
+      ctx.strokeStyle = '#D99200';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y);
+      ctx.lineTo(x - 2, y + 5);
+      ctx.lineTo(x + 8, y - 6);
+      ctx.stroke();
+      ctx.fillStyle = '#D99200';
+      ctx.font = `800 9px ${MONO_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FIN', x + 12, y);
+      ctx.restore();
+      return;
+    }
+
+    const frames = rival.track.frames;
+    const frameIndex = Math.min(
+      frames.length - 1,
+      Math.floor((rival.elapsedS / rival.track.durationS) * Math.max(0, frames.length - 1)),
+    );
+    const startIndex = Math.max(0, frameIndex - 18);
+    if (frameIndex >= startIndex) {
+      ctx.beginPath();
+      ctx.moveTo(frames[startIndex]![0], frames[startIndex]![1]);
+      for (let i = startIndex + 1; i <= frameIndex; i++) {
+        ctx.lineTo(frames[i]![0], frames[i]![1]);
+      }
+      ctx.lineTo(x, y);
+      ctx.setLineDash([3, 5]);
+      ctx.strokeStyle = 'rgba(217, 146, 0, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(x, y - 10);
+    ctx.lineTo(x + 10, y);
+    ctx.lineTo(x, y + 10);
+    ctx.lineTo(x - 10, y);
+    ctx.closePath();
+    ctx.strokeStyle = '#D99200';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#F0B429';
+    ctx.font = `800 9px ${MONO_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`#1 ${rival.initials}`, x, y - 13);
     ctx.restore();
   }
 

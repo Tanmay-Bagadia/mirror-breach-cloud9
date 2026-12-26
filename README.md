@@ -19,6 +19,8 @@ Hardened in **JetBrains WebStorm + JetBrains Air / Junie**. Follow the [engineer
 3. **Leave yourself a way back.** Your route rewinds in 0.6 seconds, then patrols back and forth. Hide behind pillars or Phase Dash through a laser cone. By round four, you're dodging three past versions of yourself.
 4. **Clear all four rounds** to double your banked score. Chase the hourly booth record, then scan the Proof Card to take your result with you.
 
+When a run takes hourly #1, its recorded paths become the next player's gold, harmless pacer. The hollow diamond follows the current round once and marks the rival's finish at the exit.
+
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
 | Start from the demo | `Space` or move | `A`, `RB`, `RT` or move |
@@ -52,9 +54,10 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 ## Engineering Highlights
 
 - **120 Hz headless simulation.** Fixed ticks govern movement and detection. Ghosts replay 30 Hz path samples, and an hourly seed gives booth rivals the same vault.
+- **Hourly #1 pacer.** A compact per-seed 15 Hz replay tracks the Top 5 leader as a gold blueprint marker; it has no cone, collisions or score effect and gracefully skips unavailable/corrupt storage.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **208 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
+- **215 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
 
 ## Local Development
 
@@ -77,7 +80,7 @@ With the dev server running, open `/tests/attract-layout.html` to check all four
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
 │   └── ui/              # HUD, second screen, standings, Proof Card and QR
-├── tests/               # 14 Vitest files / 199 tests + browser layout check
+├── tests/               # 14 Vitest files / 215 tests + browser layout check
 ├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions

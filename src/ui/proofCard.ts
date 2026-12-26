@@ -13,6 +13,7 @@ import {
   qualifiesForTop5,
   resolveShareBaseUrl,
   saveLeaderboard,
+  saveRivalRun,
   summarizeRunHistory,
   type LeaderboardEntry,
   type SharedResult,
@@ -56,6 +57,7 @@ export class ProofCardOverlay {
   private isOpen = false;
   private mode: 'closed' | 'run' | 'shared' = 'closed';
   private currentEntry: LeaderboardEntry | null = null;
+  private currentTracks: EngineSnapshot['ghostTracks'] = [];
   private baseBoard: LeaderboardEntry[] = [];
   private activeBoard: LeaderboardEntry[] = [];
   private storyText = '';
@@ -258,6 +260,7 @@ export class ProofCardOverlay {
     this.retryBtn.innerHTML = 'RETRY <kbd>R</kbd>';
     this.baseBoard = board.map((e) => ({ ...e }));
     this.activeBoard = board.map((e) => ({ ...e }));
+    this.currentTracks = snapshot.ghostTracks;
 
     const fullBreach = snapshot.phase === 'summary';
     const { roundsCleared, grazes } = summarizeRunHistory(snapshot.history);
@@ -399,6 +402,13 @@ export class ProofCardOverlay {
     };
     const nextBoard = insertLeaderboardEntry(this.baseBoard, savedEntry);
     const persisted = saveLeaderboard(savedEntry.seedKey, nextBoard);
+    if (persisted && nextBoard[0] === savedEntry) {
+      saveRivalRun(savedEntry.seedKey, {
+        initials,
+        score: savedEntry.score,
+        tracks: this.currentTracks,
+      });
+    }
     this.activeBoard = nextBoard;
     this.entrySaved = true;
 
