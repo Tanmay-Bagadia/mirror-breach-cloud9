@@ -25,6 +25,8 @@ import {
   ROUND_DURATION_S,
   RUN_HARD_CAP_S,
   SHARD_PICKUP_POINTS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
   type EngineSnapshot,
   type SimulationEvent,
 } from '../src/engine/types';
@@ -298,6 +300,42 @@ describe('headless 120Hz simulation and state machine', () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'round_clear', round: 2 }));
     expect(snap.phase).toBe('hitstop');
     expect(snap.rewindPath).toEqual(snap.ghostTracks[1]!.frames);
+  });
+
+  it('clears R2–R4 without stalls, clipping or death loops across 24 hourly demos', { timeout: 60000 }, () => {
+    const failures: string[] = [];
+    for (let hour = 0; hour < 24; hour++) {
+      const seed = `2026-12-26-${String(hour).padStart(2, '0')}`;
+      const sim = new MirrorBreachSimulation(seed);
+      sim.startAttractMode();
+      let snap = sim.getSnapshot();
+      let still = 0;
+      let clears: number[] = [];
+      let cycles = 0;
+      for (let tick = 0; tick < 60 / FIXED_DT; tick++) {
+        const prev = snap;
+        snap = sim.stepFrame(FIXED_DT, computeAttractInput(prev));
+        for (const e of snap.events) if (e.type === 'round_clear') clears.push(e.round);
+        if (snap.totalTimeElapsedS < prev.totalTimeElapsedS) {
+          if (clears.join() === '2,3,4') cycles++;
+          else failures.push(`${seed} R${prev.round} reset at ${prev.roundTimeRemainingS.toFixed(2)}s`);
+          clears = [];
+        }
+        const { x, y } = snap.playerPos;
+        const r = PLAYER_VISUAL_RADIUS - 1e-6;
+        const clipped = x < r || y < r || x > WORLD_WIDTH - r || y > WORLD_HEIGHT - r ||
+          snap.arena.pillars.some(p => Math.hypot(Math.max(p.x - x, 0, x - p.x - p.w),
+            Math.max(p.y - y, 0, y - p.y - p.h)) < r);
+        still = snap.phase === 'attract' && Math.hypot(x - prev.playerPos.x, y - prev.playerPos.y) < 0.05
+          ? still + 1 : 0;
+        if (clipped || still * FIXED_DT >= 1) {
+          failures.push(`${seed} R${snap.round} ${clipped ? 'clipped' : 'stalled'}`);
+          break;
+        }
+      }
+      if (!cycles) failures.push(`${seed} never completed R2–R4`);
+    }
+    expect(failures).toEqual([]);
   });
 
   it('transitions ATTRACT -> PLAYING and computes clamped attract steering input', () => {

@@ -88,6 +88,26 @@ function isDemoCellBlocked(x: number, y: number, pillars: readonly Rect[], pad: 
   return false;
 }
 
+function turretAngleAt(turret: TurretState, timeS: number): number {
+  const phase = (turret.sweepDirection ?? 1) * 2 * Math.PI * turret.sweepHz * timeS +
+    (turret.sweepPhaseOffsetRad ?? 0);
+  return turret.sweepCenterDeg + turret.sweepAmpDeg * Math.sin(phase);
+}
+
+function breachSweep(turret: TurretState, timeS: number) {
+  const direction = turret.sweepDirection ?? 1;
+  const oldPhase = direction * 2 * Math.PI * turret.sweepHz * timeS + (turret.sweepPhaseOffsetRad ?? 0);
+  const principal = Math.asin(turret.sweepAmpDeg * Math.sin(oldPhase) / BREACH_TURRET_SWEEP_AMP_DEG);
+  const phase = Math.cos(oldPhase) >= 0 ? principal : Math.PI - principal;
+  const sweepDirection: 1 | -1 = direction === 1 ? -1 : 1;
+  return {
+    sweepDirection,
+    sweepAmpDeg: BREACH_TURRET_SWEEP_AMP_DEG,
+    sweepHz: BREACH_TURRET_SWEEP_HZ,
+    sweepPhaseOffsetRad: phase - sweepDirection * 2 * Math.PI * BREACH_TURRET_SWEEP_HZ * timeS,
+  };
+}
+
 function computeDemoCellHazard(
   arena: ArenaLayout,
   turret: TurretState,
@@ -96,9 +116,7 @@ function computeDemoCellHazard(
   y: number,
   sampleTimeS: number,
 ): number {
-  const phase =
-    (turret.sweepDirection ?? 1) * 2 * Math.PI * turret.sweepHz * sampleTimeS + (turret.sweepPhaseOffsetRad ?? 0);
-  const turretDeg = turret.sweepCenterDeg + turret.sweepAmpDeg * Math.sin(phase);
+  const turretDeg = turretAngleAt(turret, sampleTimeS);
   let cost = 0;
 
   if (Math.hypot(x - turret.pos.x, y - turret.pos.y) < 68) return 1e6;
@@ -120,7 +138,7 @@ function computeDemoCellHazard(
   return cost;
 }
 
-/** Lightweight once-per-leg demo waypoint planner. */
+/** Time-weighted demo waypoint planner. */
 function planDemoWaypoints(
   arena: ArenaLayout,
   startPos: Vec2,
@@ -753,7 +771,14 @@ export class MirrorBreachSimulation {
     this.updateTurret();
     this.updateGhosts();
     this.collectItems();
-    if (this.isAttract && this.demoWaypoints.length > 1) {
+    if (this.isAttract && this.demoWaypoints.length > 0) {
+      // An evasive dash or detour can leave the next waypoint behind cover.
+      if ((this.demoWaypoints.length > 1 && this.distanceTo(this.demoWaypoints[0]!) > DEMO_GRID_CELL * 2.5) ||
+          (dashingThisTick && this.dashRemainingS <= FIXED_DT + EPS)) {
+        this.demoWaypoints = planDemoWaypoints(this.arena, this.playerPos,
+          this.coreCollected ? this.arena.exit : this.arena.coreSpawn,
+          this.turret, this.ghostTracks, this.roundElapsedS);
+      }
       while (
         this.demoWaypoints.length > 1 &&
         this.distanceTo(this.demoWaypoints[0]!) <= DEMO_WP_REACH_PX
@@ -791,10 +816,7 @@ export class MirrorBreachSimulation {
   }
 
   private updateTurret(): void {
-    const phase =
-      this.turret.sweepDirection * 2 * Math.PI * this.turret.sweepHz * this.roundElapsedS +
-      this.turret.sweepPhaseOffsetRad;
-    this.turret.angleDeg = this.turret.sweepCenterDeg + this.turret.sweepAmpDeg * Math.sin(phase);
+    this.turret.angleDeg = turretAngleAt(this.turret, this.roundElapsedS);
     this.turret.grazeCooldownS = Math.max(0, this.turret.grazeCooldownS - FIXED_DT);
     this.turret.conePolygon = computeVisibilityCone(
       this.turret.pos,
@@ -805,20 +827,6 @@ export class MirrorBreachSimulation {
     );
   }
 
-  private beginCoreBreach(): void {
-    const turret = this.turret;
-    const oldPhase =
-      turret.sweepDirection * 2 * Math.PI * turret.sweepHz * this.roundElapsedS + turret.sweepPhaseOffsetRad;
-    const principalPhase = Math.asin(
-      Math.max(-1, Math.min(1, (turret.angleDeg - turret.sweepCenterDeg) / BREACH_TURRET_SWEEP_AMP_DEG)),
-    );
-    const newPhase = Math.cos(oldPhase) >= 0 ? principalPhase : Math.PI - principalPhase;
-    turret.sweepDirection = turret.sweepDirection === 1 ? -1 : 1;
-    turret.sweepAmpDeg = BREACH_TURRET_SWEEP_AMP_DEG;
-    turret.sweepHz = BREACH_TURRET_SWEEP_HZ;
-    turret.sweepPhaseOffsetRad =
-      newPhase - turret.sweepDirection * 2 * Math.PI * turret.sweepHz * this.roundElapsedS;
-  }
 
   private updateGhosts(): void {
     let anyWarmingBefore = false;
@@ -869,7 +877,7 @@ export class MirrorBreachSimulation {
       item.collected = true;
       if (item.kind === 'core') {
         this.coreCollected = true;
-        this.beginCoreBreach();
+        Object.assign(this.turret, breachSweep(this.turret, this.roundElapsedS));
         if (this.isAttract) {
           this.demoWaypoints = planDemoWaypoints(
             this.arena,
@@ -1110,28 +1118,59 @@ export class MirrorBreachSimulation {
   }
 }
 
-function isProbeLethal(snapshot: EngineSnapshot, pos: Vec2): boolean {
-  if (
-    classifyConeHit(
-      snapshot.turret.pos,
-      snapshot.turret.angleDeg,
-      CONE_RANGE_PX + 14,
-      pos,
-      snapshot.arena.pillars,
-    ) === 'lethal'
-  ) {
-    return true;
-  }
-  for (const ghost of snapshot.ghosts) {
-    if (ghost.isWarmingUp) continue;
-    if (
-      classifyConeHit(ghost.pos, ghost.angleDeg, CONE_RANGE_PX + 14, pos, snapshot.arena.pillars) ===
-      'lethal'
-    ) {
-      return true;
+function steerDemo(snapshot: EngineSnapshot, forward: InputState): InputState {
+  if (snapshot.isDashing || snapshot.phase !== 'attract') return forward;
+  const { turret, arena, playerPos } = snapshot;
+  const dash = snapshot.lockOnProgress >= 0.5 && snapshot.dashCooldownRemainingS === 0;
+  const elapsed = ROUND_DURATION_S - snapshot.roundTimeRemainingS;
+  // Without Dash, allow time to run beyond the reach of a fast Breach sweep.
+  const horizon = snapshot.dashCooldownRemainingS > 0 ? 0.4 : 0.25;
+  const probes = Array.from({ length: horizon * 20 }, (_, step) => {
+    const dt = (step + 1) / 20;
+    const time = elapsed + dt;
+    const cones: { pos: Vec2; angleDeg: number }[] = [];
+    snapshot.ghosts.forEach((ghost, i) => {
+      if (ghost.warmupRemainingS <= dt && ghost.ghostDisabledRemainingS <= dt) {
+        cones.push(samplePingPongFrame(snapshot.ghostTracks[i]!, time));
+      }
+    });
+    const boost = dash ? Math.min(dt, DASH_DURATION_S) * (DASH_SPEED_MULT - 1) : 0;
+    return { dt, cones, time, travelS: dt + boost };
+  });
+  const risk = (input: InputState): number => {
+    let cost = 0;
+    let sweep = turret;
+    let pos = playerPos;
+    let traveledS = 0;
+    for (const { dt, cones, time, travelS } of probes) {
+      pos = movePlayerWithPillars(pos, input, travelS - traveledS, arena.pillars).pos;
+      traveledS = travelS;
+      if (!snapshot.coreCollected && sweep === turret &&
+          Math.hypot(pos.x - arena.coreSpawn.x, pos.y - arena.coreSpawn.y) <= PLAYER_VISUAL_RADIUS + CORE_RADIUS_PX) {
+        sweep = { ...turret, ...breachSweep(turret, time) };
+      }
+      if (dash && dt <= DASH_DURATION_S) continue;
+      if (classifyConeHit(turret.pos, turretAngleAt(sweep, time), CONE_RANGE_PX, pos, arena.pillars) === 'lethal' ||
+          cones.some(c => classifyConeHit(c.pos, c.angleDeg, CONE_RANGE_PX, pos, arena.pillars) === 'lethal')) {
+        cost += 1 / dt;
+      }
+    }
+    return cost;
+  };
+  let best = forward;
+  let bestCost = risk(forward);
+  if (bestCost > 0) {
+    for (const [dx, dy] of DEMO_DIRS) {
+      const length = Math.hypot(dx, dy);
+      const candidate = { moveX: dx / length, moveY: dy / length };
+      const cost = risk(candidate) + 1 - candidate.moveX * forward.moveX - candidate.moveY * forward.moveY;
+      if (cost < bestCost) {
+        best = candidate;
+        bestCost = cost;
+      }
     }
   }
-  return false;
+  return { ...best, dash };
 }
 
 export function computeAttractInput(snapshot: EngineSnapshot): InputState {
@@ -1141,20 +1180,7 @@ export function computeAttractInput(snapshot: EngineSnapshot): InputState {
     const dy = wp.y - snapshot.playerPos.y;
     const len = Math.hypot(dx, dy);
     if (len <= 1e-3) return { moveX: 0, moveY: 0 };
-    const ux = dx / len;
-    const uy = dy / len;
-    if (snapshot.lockOnProgress > 0 && snapshot.dashCooldownRemainingS === 0) {
-      return { moveX: ux, moveY: uy, dash: true };
-    }
-    const probeDist = Math.min(len, 42);
-    const probe = {
-      x: snapshot.playerPos.x + ux * probeDist,
-      y: snapshot.playerPos.y + uy * probeDist,
-    };
-    if (isProbeLethal(snapshot, probe) && !isProbeLethal(snapshot, snapshot.playerPos)) {
-      return { moveX: 0, moveY: 0 };
-    }
-    return { moveX: ux, moveY: uy };
+    return steerDemo(snapshot, { moveX: dx / len, moveY: dy / len });
   }
 
   const goal = snapshot.coreCollected ? snapshot.arena.exit : snapshot.arena.coreSpawn;
