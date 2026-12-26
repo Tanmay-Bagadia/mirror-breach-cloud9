@@ -56,7 +56,7 @@ const TURRET_SWEEP_AMP_DEG = 50;
 const TURRET_SWEEP_HZ = 0.25;
 const BREACH_TURRET_SWEEP_AMP_DEG = 75;
 const BREACH_TURRET_SWEEP_HZ = 0.36;
-const SHATTER_RADIUS_PX = 32;
+const SHATTER_RADIUS_PX = 48;
 const SHATTER_FRONT_ARC_DEG = 21;
 const SHATTER_POINTS = 400;
 const SHATTER_DISABLED_S = 2.5;
@@ -351,6 +351,8 @@ export class MirrorBreachSimulation {
   private dashRemainingS = 0;
   private dashCooldownRemainingS = 0;
   private dashDir: Vec2 = { x: 1, y: 0 };
+  private dashEntryPos: Vec2 = { x: 0, y: 0 };
+  private readonly dashEntryGhosts = new Map<string, { pos: Vec2; angleDeg: number }>();
   private phaseGrazeAwardedThisDash = false;
   private readonly dashGhostContacts = new Set<string>();
   private lockOnTimerS = 0;
@@ -541,6 +543,8 @@ export class MirrorBreachSimulation {
     this.dashRemainingS = 0;
     this.dashCooldownRemainingS = 0;
     this.dashDir = { x: 1, y: 0 };
+    this.dashEntryPos = this.arena?.spawn ?? { x: 0, y: 0 };
+    this.dashEntryGhosts.clear();
     this.phaseGrazeAwardedThisDash = false;
     this.dashGhostContacts.clear();
     this.lockOnTimerS = 0;
@@ -721,6 +725,11 @@ export class MirrorBreachSimulation {
       }
       this.dashRemainingS = DASH_DURATION_S;
       this.dashCooldownRemainingS = DASH_COOLDOWN_S;
+      this.dashEntryPos = this.playerPos;
+      this.dashEntryGhosts.clear();
+      for (const ghost of this.activeGhosts) {
+        this.dashEntryGhosts.set(ghost.id, { pos: ghost.pos, angleDeg: ghost.angleDeg });
+      }
       this.phaseGrazeAwardedThisDash = false;
       this.dashGhostContacts.clear();
       this.events.push({ type: 'dash_start', pos: this.playerPos, dir: this.dashDir });
@@ -934,28 +943,48 @@ export class MirrorBreachSimulation {
 
     const startX = this.prevPlayerPos.x - ghost.prevPos.x;
     const startY = this.prevPlayerPos.y - ghost.prevPos.y;
-    const deltaX = this.playerPos.x - ghost.pos.x - startX;
-    const deltaY = this.playerPos.y - ghost.pos.y - startY;
-    const startDistanceSq = startX * startX + startY * startY;
-    let contactT = 0;
-
-    if (startDistanceSq > SHATTER_RADIUS_PX * SHATTER_RADIUS_PX) {
-      const a = deltaX * deltaX + deltaY * deltaY;
-      if (a <= EPS) return false;
-      const b = 2 * (startX * deltaX + startY * deltaY);
-      const c = startDistanceSq - SHATTER_RADIUS_PX * SHATTER_RADIUS_PX;
-      const discriminant = b * b - 4 * a * c;
-      if (discriminant < 0) return false;
-      contactT = (-b - Math.sqrt(discriminant)) / (2 * a);
-      if (contactT < 0 || contactT > 1) return false;
+    const endX = this.playerPos.x - ghost.pos.x;
+    const endY = this.playerPos.y - ghost.pos.y;
+    const deltaX = endX - startX;
+    const deltaY = endY - startY;
+    const segLenSq = deltaX * deltaX + deltaY * deltaY;
+    const closestT =
+      segLenSq > EPS ? Math.max(0, Math.min(1, -(startX * deltaX + startY * deltaY) / segLenSq)) : 0;
+    const closestX = startX + deltaX * closestT;
+    const closestY = startY + deltaY * closestT;
+    if (closestX * closestX + closestY * closestY > SHATTER_RADIUS_PX * SHATTER_RADIUS_PX) {
+      return false;
     }
 
     this.dashGhostContacts.add(ghost.id);
-    const relativeX = startX + deltaX * contactT;
-    const relativeY = startY + deltaY * contactT;
-    const relativeAngle = Math.atan2(relativeY, relativeX) - (ghost.angleDeg * Math.PI) / 180;
-    const relativeAngleDeg = Math.abs(Math.atan2(Math.sin(relativeAngle), Math.cos(relativeAngle))) * (180 / Math.PI);
-    if (relativeAngleDeg <= SHATTER_FRONT_ARC_DEG) return false;
+    const absRelAngleDeg = (dx: number, dy: number, facingDeg: number): number => {
+      const rel = Math.atan2(dy, dx) - (facingDeg * Math.PI) / 180;
+      return Math.abs(Math.atan2(Math.sin(rel), Math.cos(rel))) * (180 / Math.PI);
+    };
+    const startDistSq = startX * startX + startY * startY;
+    let contactT = closestT;
+    if (startDistSq <= SHATTER_RADIUS_PX * SHATTER_RADIUS_PX) {
+      contactT = 0;
+    } else if (segLenSq > EPS) {
+      const b = 2 * (startX * deltaX + startY * deltaY);
+      const c = startDistSq - SHATTER_RADIUS_PX * SHATTER_RADIUS_PX;
+      const disc = Math.max(0, b * b - 4 * segLenSq * c);
+      contactT = Math.max(0, Math.min(1, (-b - Math.sqrt(disc)) / (2 * segLenSq)));
+    }
+    const contactAngleDeg = absRelAngleDeg(
+      startX + deltaX * contactT,
+      startY + deltaY * contactT,
+      ghost.angleDeg,
+    );
+    const entryGhost = this.dashEntryGhosts.get(ghost.id) ?? { pos: ghost.pos, angleDeg: ghost.angleDeg };
+    const entryAngleDeg = absRelAngleDeg(
+      this.dashEntryPos.x - entryGhost.pos.x,
+      this.dashEntryPos.y - entryGhost.pos.y,
+      entryGhost.angleDeg,
+    );
+    if (contactAngleDeg <= SHATTER_FRONT_ARC_DEG && entryAngleDeg <= SHATTER_FRONT_ARC_DEG) {
+      return false;
+    }
 
     const points = SHATTER_POINTS * this.comboMult;
     ghost.shatteredThisRound = true;

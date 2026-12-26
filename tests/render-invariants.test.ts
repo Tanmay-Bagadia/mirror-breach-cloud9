@@ -85,6 +85,8 @@ describe('render invariants', () => {
     expect(renderer).toContain('OFFLINE');
     expect(renderer).toContain("case 'shatter'");
     expect(renderer).toContain("this.triggerFeedback('medium'");
+    expect(renderer).toContain('snapshot.dashCooldownRemainingS === 0');
+    expect(renderer).toContain('!ghost.shatteredThisRound');
   });
 
   it('renders the hourly #1 pacer as a gold blueprint marker, never a lethal ghost', () => {

@@ -326,8 +326,9 @@ export class CanvasRenderer {
 
     // 7. Central turret & past-self ghost drones
     this.drawTurret(ctx, snapshot.turret);
+    const dashReady = snapshot.dashCooldownRemainingS === 0;
     for (const ghost of snapshot.ghosts) {
-      this.drawGhost(ctx, ghost);
+      this.drawGhost(ctx, ghost, dashReady);
     }
 
     // 8. Rewind scrubbing path OR Player ribbon + afterimages + dash ring + velocity-squashed actor
@@ -1168,9 +1169,23 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawGhost(ctx: CanvasRenderingContext2D, ghost: ActiveGhost): void {
+  private drawGhost(ctx: CanvasRenderingContext2D, ghost: ActiveGhost, dashReady = false): void {
     const { x, y } = ghost.pos;
     const disabled = ghost.ghostDisabledRemainingS > 0;
+
+    if (!ghost.isWarmingUp && !disabled && !ghost.shatteredThisRound && dashReady) {
+      const facingRad = (ghost.angleDeg * Math.PI) / 180;
+      const frontArcRad = (21 * Math.PI) / 180;
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(PALETTE.blue, 0.52);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(x, y, 26, facingRad + frontArcRad, facingRad + Math.PI * 2 - frontArcRad);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     if (!ghost.isWarmingUp && !disabled) {
       ctx.save();
