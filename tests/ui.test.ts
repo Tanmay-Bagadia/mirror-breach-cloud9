@@ -1410,6 +1410,7 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
         onLeaderboardUpdated: () => {},
       });
       card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 1 }), []);
+      expect(card.isTypingInitials()).toBe(false);
       expect(dom.byClass.get('.proof-delta')?.textContent).toBe('GRAB A SHARD OR REACH THE CORE → EXIT TO CLAIM #1');
       card.show(makeSnapshot({ phase: 'caught', bankedScore: 0, comboMult: 3 }), []);
       expect(dom.byClass.get('.proof-delta')?.textContent).toContain('GRAZES BOOST x3');
@@ -1598,6 +1599,10 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       card.show(makeSnapshot({ phase: 'summary', bankedScore: 500 }), []);
       expect(proofBoardList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
       expect(initialsLabel.textContent).toContain('RANK #1');
+      expect(card.isTypingInitials()).toBe(true);
+      input.value = 'r';
+      input.dispatch('input');
+      expect(input.value).toBe('R');
 
       // Dash cooldown gauge reflects active dash and cooldown charge progress.
       const dashFill = dom.byClass.get('.hud-dash-fill')!;

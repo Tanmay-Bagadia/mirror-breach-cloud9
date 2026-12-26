@@ -264,8 +264,8 @@ function tick(_rafNowMs: number): void {
   let currentSnap = sim.getSnapshot();
   gamepad.poll();
   if (
-    !restrictedPointerMedia.matches && !proofCard.isSharedResult() && !proofCard.isTypingInitials() &&
-    (gamepad.moveX || gamepad.moveY || gamepad.dash || gamepad.reset)
+    !restrictedPointerMedia.matches && !proofCard.isSharedResult() &&
+    (gamepad.reset || (!proofCard.isTypingInitials() && (gamepad.moveX || gamepad.moveY || gamepad.dash)))
   ) {
     const focused = document.activeElement as HTMLElement | null;
     if (focused?.matches('button') && (currentSnap.phase === 'playing' || currentSnap.isAttract || gamepad.reset)) {
@@ -292,13 +292,11 @@ function tick(_rafNowMs: number): void {
   if (!currentSnap.isAttract) {
     const runCard = proofCard.isVisible() && !proofCard.isSharedResult();
     const isExempt =
-      heldKeys.size > 0 ||
       proofCard.isSharedResult() ||
       currentSnap.phase === 'playing' ||
       currentSnap.phase === 'hitstop' ||
       currentSnap.phase === 'rewinding' ||
-      currentSnap.phase === 'detonating' ||
-      (runCard && proofCard.isTypingInitials());
+      currentSnap.phase === 'detonating';
     if (idle.isExpired(wallNowMs, isExempt, runCard ? PROOF_IDLE_MS : undefined)) {
       const seedKey = getHourlySeedKey();
       proofCard.hide();

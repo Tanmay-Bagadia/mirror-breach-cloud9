@@ -470,7 +470,7 @@ it('leaves focused Space and Enter native in active play', async () => {
     expect(harness.rendered.snapshot?.round).toBe(1);
 
     harness.setTypingInitials(true);
-    sendKey('KeyR', 'r');
+    expect(sendKey('KeyR', 'r')).toBe(false);
     sendKey('KeyM', 'm');
     expect(harness.audioCalls.resets).toBe(resetsBefore + 1);
     expect(harness.audioCalls.toggles).toBe(0);
@@ -552,6 +552,41 @@ it('lets an idle run expire at 15s and shows proof for 40s before returning to t
   }
 });
 
+it.each([3, 9])('restarts with pad button %i even while entering initials', async (button) => {
+  const h = await setupHarness();
+  try {
+    await import('../src/main');
+    h.startFromAttract();
+    for (let ms = 50; ms <= 15_000; ms += 50) {
+      h.setNow(ms);
+      h.frames.shift()?.(ms);
+    }
+    expect(h.isProofVisible()).toBe(true);
+    h.setTypingInitials(true);
+    expect(h.padFrame([], [button]).phase).toBe('playing');
+    expect(h.isProofVisible()).toBe(false);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it('times out an abandoned focused proof card even with a stale movement key', async () => {
+  const h = await setupHarness({ forceEndPhase: true });
+  try {
+    await import('../src/main');
+    h.windowListeners.get('keydown')!({ code: 'KeyD', preventDefault() {} } as KeyboardEvent);
+    h.frames.shift()?.(0);
+    expect(h.isProofVisible()).toBe(true);
+    h.setTypingInitials(true);
+    h.setNow(40_000);
+    h.frames.shift()?.(40_000);
+    expect(h.rendered.snapshot?.isAttract).toBe(true);
+    expect(h.isProofVisible()).toBe(false);
+  } finally {
+    await h.cleanup();
+  }
+});
+
 it('restarts proof grace on initials focusout', async () => {
   const harness = await setupHarness({ forceEndPhase: true });
   try {
@@ -564,6 +599,8 @@ it('restarts proof grace on initials focusout', async () => {
     expect(harness.isProofVisible()).toBe(true);
 
     harness.setTypingInitials(true);
+    harness.setNow(30_000);
+    harness.stageListeners.get('input')?.({});
     harness.setNow(60_000);
     harness.frames.shift()?.(60_000);
     expect(harness.rendered.snapshot?.isAttract).toBe(false);

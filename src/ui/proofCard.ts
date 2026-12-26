@@ -357,6 +357,7 @@ export class ProofCardOverlay {
 
     this.renderBoard(this.activeBoard, null);
     this.backdrop.hidden = false;
+    if (qualified) this.initialsInput.focus();
   }
 
   hide(): void {
