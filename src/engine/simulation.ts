@@ -52,6 +52,8 @@ const SHARD_RADIUS_PX = 14;
 const EXIT_RADIUS_PX = 36;
 const TURRET_SWEEP_AMP_DEG = 50;
 const TURRET_SWEEP_HZ = 0.25;
+const BREACH_TURRET_SWEEP_AMP_DEG = 75;
+const BREACH_TURRET_SWEEP_HZ = 0.36;
 const BANNER_DURATION_S = 2.5;
 const DETONATION_LEFTOVER_PTS_PER_S = 50;
 const DETONATION_TICK_INTERVAL_S = 0.25;
@@ -87,7 +89,8 @@ function computeDemoCellHazard(
   y: number,
   sampleTimeS: number,
 ): number {
-  const phase = 2 * Math.PI * turret.sweepHz * sampleTimeS;
+  const phase =
+    (turret.sweepDirection ?? 1) * 2 * Math.PI * turret.sweepHz * sampleTimeS + (turret.sweepPhaseOffsetRad ?? 0);
   const turretDeg = turret.sweepCenterDeg + turret.sweepAmpDeg * Math.sin(phase);
   let cost = 0;
 
@@ -248,6 +251,8 @@ interface MutableTurret {
   sweepCenterDeg: number;
   sweepAmpDeg: number;
   sweepHz: number;
+  sweepDirection: 1 | -1;
+  sweepPhaseOffsetRad: number;
   grazeCooldownS: number;
   conePolygon: readonly Vec2[];
 }
@@ -270,6 +275,8 @@ function makeTurret(arena: ArenaLayout): MutableTurret {
     sweepCenterDeg: arena.turretSweepCenterDeg,
     sweepAmpDeg: TURRET_SWEEP_AMP_DEG,
     sweepHz: TURRET_SWEEP_HZ,
+    sweepDirection: 1,
+    sweepPhaseOffsetRad: 0,
     grazeCooldownS: 0,
     conePolygon: computeVisibilityCone(
       arena.turretOrigin,
@@ -738,7 +745,9 @@ export class MirrorBreachSimulation {
   }
 
   private updateTurret(): void {
-    const phase = 2 * Math.PI * this.turret.sweepHz * this.roundElapsedS;
+    const phase =
+      this.turret.sweepDirection * 2 * Math.PI * this.turret.sweepHz * this.roundElapsedS +
+      this.turret.sweepPhaseOffsetRad;
     this.turret.angleDeg = this.turret.sweepCenterDeg + this.turret.sweepAmpDeg * Math.sin(phase);
     this.turret.grazeCooldownS = Math.max(0, this.turret.grazeCooldownS - FIXED_DT);
     this.turret.conePolygon = computeVisibilityCone(
@@ -748,6 +757,21 @@ export class MirrorBreachSimulation {
       CONE_RANGE_PX,
       this.arena.pillars,
     );
+  }
+
+  private beginCoreBreach(): void {
+    const turret = this.turret;
+    const oldPhase =
+      turret.sweepDirection * 2 * Math.PI * turret.sweepHz * this.roundElapsedS + turret.sweepPhaseOffsetRad;
+    const principalPhase = Math.asin(
+      Math.max(-1, Math.min(1, (turret.angleDeg - turret.sweepCenterDeg) / BREACH_TURRET_SWEEP_AMP_DEG)),
+    );
+    const newPhase = Math.cos(oldPhase) >= 0 ? principalPhase : Math.PI - principalPhase;
+    turret.sweepDirection = turret.sweepDirection === 1 ? -1 : 1;
+    turret.sweepAmpDeg = BREACH_TURRET_SWEEP_AMP_DEG;
+    turret.sweepHz = BREACH_TURRET_SWEEP_HZ;
+    turret.sweepPhaseOffsetRad =
+      newPhase - turret.sweepDirection * 2 * Math.PI * turret.sweepHz * this.roundElapsedS;
   }
 
   private updateGhosts(): void {
@@ -797,6 +821,7 @@ export class MirrorBreachSimulation {
       item.collected = true;
       if (item.kind === 'core') {
         this.coreCollected = true;
+        this.beginCoreBreach();
         if (this.isAttract) {
           this.demoWaypoints = planDemoWaypoints(
             this.arena,

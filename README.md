@@ -14,7 +14,7 @@ Hardened in **JetBrains WebStorm + JetBrains Air / Junie**. Follow the [engineer
 
 ## How to Play / Controls
 
-1. **Take the large gold Core and reach the exit.** You have 15 seconds per round. Small diamond shards award `300 × combo`, increase your multiplier, reset Dash cooldown and combo decay, and ping with a gold ring.
+1. **Take the large gold Core and reach the exit.** You have 15 seconds per round. The Core flips the turret into a faster reverse sweep and marks your exit path in crimson. Small diamond shards award `300 × combo`, increase your multiplier, reset Dash cooldown and combo decay, and ping with a gold ring.
 2. **Leave yourself a way back.** Your route rewinds in 0.6 seconds, then patrols back and forth. Hide behind pillars or Phase Dash through a laser cone. By round four, you're dodging three past versions of yourself.
 3. **Clear all four rounds** to double your banked score. Chase the hourly booth record, then scan the Proof Card to take your result with you.
 
@@ -53,7 +53,7 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 - **120 Hz headless simulation.** Fixed ticks govern movement and detection. Ghosts replay 30 Hz path samples, and an hourly seed gives booth rivals the same vault.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **201 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
+- **204 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
 
 ## Local Development
 

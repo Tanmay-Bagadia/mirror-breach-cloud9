@@ -47,6 +47,7 @@ const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monosp
 const REWIND_SLICE_COUNT = 18;
 const REWIND_SLICE_HEIGHT = WORLD_HEIGHT / REWIND_SLICE_COUNT;
 const CHROMA_SPLIT_PX = 3;
+const BREACH_CRIMSON = '#E62626';
 
 export interface CanvasRendererOptions {
   showCanvasHud?: boolean;
@@ -75,6 +76,7 @@ export class CanvasRenderer {
 
   private showCanvasHud: boolean;
   private readonly onHitStop?: (durationS: number) => void;
+  private readonly prefersReducedMotion: boolean;
   private clockS = 0;
   private hitstopFlashAlpha = 0;
   private hitstopFlashColor: string = PALETTE.paper;
@@ -99,6 +101,8 @@ export class CanvasRenderer {
     this.vignetteCanvas = this.bakeLockOnVignette();
     this.showCanvasHud = options.showCanvasHud ?? true;
     this.onHitStop = options.onHitStop;
+    this.prefersReducedMotion =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
   }
 
   private bakeLockOnVignette(): HTMLCanvasElement {
@@ -283,6 +287,11 @@ export class CanvasRenderer {
     // 1. Matte alabaster floor + 128x128 grain + drafting grid + unified cast shadows
     ctx.drawImage(this.atlas.backdropCanvas, 0, 0);
 
+    if (snapshot.coreCollected) {
+      this.drawBreachBorder(ctx);
+      this.drawBreachGuides(ctx, snapshot.arena.coreSpawn, snapshot.arena.exit);
+    }
+
     // 2. Architectural Spawn & Exit markings
     this.drawSpawnBeacon(ctx, snapshot.arena.spawn);
     this.drawExitBeacon(ctx, snapshot.arena.exit, snapshot.coreCollected);
@@ -424,7 +433,7 @@ export class CanvasRenderer {
           this.popups.spawn(ev.pos.x, ev.pos.y - 32, 'CORE SECURED', PALETTE.gold, 0.85, PALETTE.ink);
           this.hitstopFlashColor = PALETTE.goldLight;
           this.hitstopFlashAlpha = isAttract ? 0 : 0.14;
-          this.triggerFeedback('medium', isAttract, true);
+          this.triggerFeedback('breach', false, true);
           break;
         case 'shard_pickup':
           this.particles.spawnBurst(ev.pos.x, ev.pos.y, 14, PALETTE.gold, 240, 0.46);
@@ -563,6 +572,48 @@ export class CanvasRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillText('SPAWN', pos.x, pos.y + 38);
+    ctx.restore();
+  }
+
+  private drawBreachBorder(ctx: CanvasRenderingContext2D): void {
+    const pulse = this.prefersReducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(this.clockS * 4.2);
+    ctx.save();
+    ctx.globalAlpha = 0.24 + pulse * 0.14;
+    ctx.strokeStyle = BREACH_CRIMSON;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, WORLD_WIDTH - 16, WORLD_HEIGHT - 16);
+    ctx.restore();
+  }
+
+  private drawBreachGuides(ctx: CanvasRenderingContext2D, origin: Vec2, exit: Vec2): void {
+    const dx = exit.x - origin.x;
+    const dy = exit.y - origin.y;
+    const length = Math.hypot(dx, dy);
+    if (length === 0) return;
+    const dirX = dx / length;
+    const dirY = dy / length;
+    const travel = this.prefersReducedMotion ? 0 : (this.clockS * 34) % 54;
+    const pulse = this.prefersReducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(this.clockS * 4.2);
+
+    ctx.save();
+    ctx.globalAlpha = 0.22 + pulse * 0.12;
+    ctx.strokeStyle = BREACH_CRIMSON;
+    ctx.lineWidth = 2;
+    for (let distance = 24 + travel; distance < length - 18; distance += 54) {
+      const x = origin.x + dirX * distance;
+      const y = origin.y + dirY * distance;
+      const tipX = x + dirX * 12;
+      const tipY = y + dirY * 12;
+      const backX = x - dirX * 6;
+      const backY = y - dirY * 6;
+      const sideX = dirY * 9;
+      const sideY = -dirX * 9;
+      ctx.beginPath();
+      ctx.moveTo(backX + sideX, backY + sideY);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(backX - sideX, backY - sideY);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

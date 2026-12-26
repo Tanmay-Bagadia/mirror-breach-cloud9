@@ -94,6 +94,8 @@ export interface TurretState {
   readonly sweepCenterDeg: number;
   readonly sweepAmpDeg: number;
   readonly sweepHz: number;
+  readonly sweepDirection?: 1 | -1;
+  readonly sweepPhaseOffsetRad?: number;
   readonly grazeCooldownS: number;
   readonly conePolygon: readonly Vec2[];
 }

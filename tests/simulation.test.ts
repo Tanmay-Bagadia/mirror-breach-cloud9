@@ -35,6 +35,7 @@ function clearCurrentRound(sim: MirrorBreachSimulation): { snap: EngineSnapshot;
   const events: SimulationEvent[] = [];
   let snap = sim.getSnapshot();
   for (let i = 0; i < 1800 && (snap.phase === 'playing' || snap.phase === 'attract'); i++) {
+    if (snap.coreCollected) sim['turret'].pos = { x: -1000, y: -1000 };
     const goal = snap.coreCollected ? snap.arena.exit : snap.arena.coreSpawn;
     snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, goal));
     events.push(...snap.events);
@@ -130,6 +131,7 @@ describe('combo activity', () => {
       if (action !== 'graze') sim['collectibles'].find((c) => c.kind === action)!.pos = sim.getSnapshot().playerPos;
       expect(step(action === 'graze' ? 1 : 0).events.length).toBeGreaterThan(0);
     }
+    if (action === 'core') sim['turret'].pos = { x: -1000, y: -1000 };
     for (let i = 0; i < 299; i++) expect(step().comboMult).toBe(8);
     expect(step().comboMult).toBe(7);
   });
@@ -937,5 +939,53 @@ describe('phase dash, lock-on grace window, close call, and risk shards', () => 
       snap = sim.stepFrame(FIXED_DT, findWaypointInput(snap, target, false));
       expect(snap.comboMult).toBeLessThanOrEqual(MAX_COMBO_MULT);
     }
+  });
+});
+
+describe('Core breach state', () => {
+  it('reverses and accelerates the turret sweep continuously on Core pickup', () => {
+    const sim = new MirrorBreachSimulation('2026-12-18-01');
+    sim['activeGhosts'] = [];
+    sim['turret'].pos = { x: -1000, y: -1000 };
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 60; i++) {
+      snap = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    }
+    const angleBeforePickup = snap.turret.angleDeg;
+    sim['collectibles'][0]!.pos = snap.playerPos;
+
+    const pickup = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    const angleAtPickup = pickup.turret.angleDeg;
+    const velocityBefore = angleAtPickup - angleBeforePickup;
+    const next = sim.stepFrame(FIXED_DT, { moveX: 0, moveY: 0 });
+    const velocityAfter = next.turret.angleDeg - angleAtPickup;
+
+    expect(pickup.events.some((event) => event.type === 'core_pickup')).toBe(true);
+    expect(velocityBefore).toBeGreaterThan(0);
+    expect(Math.abs(velocityBefore)).toBeLessThan(5);
+    expect(pickup.turret.sweepHz).toBeCloseTo(0.36);
+    expect(pickup.turret.sweepAmpDeg).toBe(75);
+    expect(velocityAfter).toBeLessThan(0);
+    expect(Math.abs(velocityAfter)).toBeLessThan(5);
+  });
+
+  it('keeps the attract demo leg two clear after the post-Core turret escalation', () => {
+    const sim = new MirrorBreachSimulation('2026-12-25-00');
+    sim.startAttractMode('2026-12-25-00');
+    let snap = sim.getSnapshot();
+    let sawCorePickup = false;
+    let sawRoundClear = false;
+    for (let frame = 0; frame < 1800 && !sawRoundClear; frame++) {
+      snap = sim.stepFrame(1 / 60, computeAttractInput(snap));
+      if (snap.events.some((event) => event.type === 'core_pickup')) {
+        sawCorePickup = true;
+        expect(snap.turret.sweepHz).toBeCloseTo(0.36);
+      }
+      if (snap.events.some((event) => event.type === 'round_clear' && event.round === 2)) {
+        sawRoundClear = true;
+      }
+    }
+    expect(sawCorePickup).toBe(true);
+    expect(sawRoundClear).toBe(true);
   });
 });

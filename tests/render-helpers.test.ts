@@ -64,6 +64,7 @@ describe('render palette and pure-math helpers', () => {
     expect(FEEDBACK_TIERS.small.hitStopS).toBe(0);
     expect(FEEDBACK_TIERS.medium.hitStopS).toBe(0.045);
     expect(FEEDBACK_TIERS.large.hitStopS).toBe(0.045);
+    expect(FEEDBACK_TIERS.breach).toMatchObject({ trauma: 0.25, hitStopS: 0.03 });
 
     // Trauma reaches 0 within 1 / decay real seconds and snaps cleanly to (0, 0, 0).
     const cam = new TraumaCamera(1.6, 12, 8, 0.014, 1.0);

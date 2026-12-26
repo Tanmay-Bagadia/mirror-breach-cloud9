@@ -9,7 +9,7 @@ export const GHOST_PILL_PAD_X = 12;
 export const GHOST_PILL_MARGIN_PX = 4;
 export const GHOST_PILL_CROWD_DIST_PX = 120;
 
-export type FeedbackTier = 'small' | 'medium' | 'large';
+export type FeedbackTier = 'small' | 'medium' | 'large' | 'breach';
 
 export interface FeedbackTierSpec {
   readonly trauma: number;
@@ -21,6 +21,7 @@ export const FEEDBACK_TIERS: Readonly<Record<FeedbackTier, FeedbackTierSpec>> = 
   small: { trauma: 0.16, hitStopS: 0, particles: 4 },
   medium: { trauma: 0.42, hitStopS: 0.045, particles: 10 },
   large: { trauma: 0.85, hitStopS: 0.045, particles: 24 },
+  breach: { trauma: 0.25, hitStopS: 0.03, particles: 8 },
 };
 
 export function easeOutBack(t: number): number {

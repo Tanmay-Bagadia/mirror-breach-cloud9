@@ -72,6 +72,13 @@ describe('render invariants', () => {
     expect(readFileSync(new URL('sprites.ts', RENDER_DIR), 'utf8').includes('1:1 ARCHITECTURAL VAULT')).toBe(false);
   });
 
+  it('draws the Core breach border and guides without motion when reduced motion is preferred', () => {
+    const renderer = readFileSync(new URL('renderer.ts', RENDER_DIR), 'utf8');
+    expect(renderer).toContain('prefers-reduced-motion: reduce');
+    expect(renderer).toContain('#E62626');
+    expect(renderer).toContain('drawBreachGuides');
+  });
+
   it('insets the mobile arena border and dims the shared header', () => {
     const css = readFileSync(new URL('../styles.css', RENDER_DIR), 'utf8');
     const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));
