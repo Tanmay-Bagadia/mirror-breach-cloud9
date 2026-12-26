@@ -53,7 +53,7 @@ Open [the game](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) and [<co
 - **120 Hz headless simulation.** Fixed ticks govern movement and detection. Ghosts replay 30 Hz path samples, and an hourly seed gives booth rivals the same vault.
 - **0 runtime dependencies / 0 external assets.** Pure-math Canvas 2D draws the geometry, grain and light cones. A procedural Web Audio synth scores the heist. README media stays outside the game bundle.
 - **Local sharing.** A built-in ISO/IEC 18004 QR encoder turns run stats into a URL without a backend or QR service.
-- **177 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
+- **199 Vitest tests across 14 files.** Coverage ranges from the exact timeout tick to controller button edges and midnight board rollover.
 
 ## Local Development
 
@@ -65,6 +65,7 @@ npm run dev
 Open the local URL printed by Vite. Use the [live build](https://tanmay-bagadia.github.io/mirror-breach-cloud9/) for QR sharing; localhost links are intentionally disabled.
 
 Run `npm run relay` for type checking, tests, production build and guardrails. Use `npm run preview` to serve the resulting `dist/`.
+With the dev server running, open `/tests/attract-layout.html` to check all four corner markers at 1366×768 with zero to five leaderboard entries.
 
 ## Repository Structure
 
@@ -75,7 +76,7 @@ Run `npm run relay` for type checking, tests, production build and guardrails. U
 │   ├── render/          # Canvas 2D vault, actors and effects
 │   ├── audio/           # Web Audio synth
 │   └── ui/              # HUD, second screen, standings, Proof Card and QR
-├── tests/               # 14 test files / 177 tests
+├── tests/               # 14 Vitest files / 199 tests + browser layout check
 ├── .junie/plans/        # WebStorm + Junie engineering plans
 ├── scripts/relay.mjs    # Verification gate
 ├── .agents/skills/      # Shared engineering and review instructions

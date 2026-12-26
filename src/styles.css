@@ -477,12 +477,12 @@ body {
 
 .attract-board {
   grid-area: 1 / 1;
-  place-self: start end;
+  place-self: center end;
   position: relative;
   z-index: 15;
-  width: min(312px, 34vw);
-  margin: 20px 26px 0 0;
-  padding: 14px 16px;
+  width: min(256px, 34vw);
+  margin-right: 14px;
+  padding: 10px 12px;
   background-color: var(--mb-paper);
   border: 2px solid var(--mb-ink);
   box-shadow: 5px 5px 0 var(--mb-ink);

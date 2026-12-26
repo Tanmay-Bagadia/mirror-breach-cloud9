@@ -1,0 +1,36 @@
+<!doctype html>
+<title>Attract leaderboard clearance at 1366 × 768</title>
+<output>Waiting for the demo</output>
+<iframe width="1366" height="768" style="border:0" src="/"></iframe>
+<script type="module">
+  const frame = document.querySelector('iframe');
+  const result = document.querySelector('output');
+  window.addEventListener('load', function checkLayout() {
+    const doc = frame.contentDocument;
+    const canvas = doc.querySelector('#game');
+    const board = doc.querySelector('.attract-board');
+    if (!board) return setTimeout(checkLayout, 50);
+    const list = board.querySelector('.attract-list');
+    const errors = [];
+    for (let rows = 0; rows <= 5; rows++) {
+      list.innerHTML = rows === 0 ? '<li class="attract-empty">NO BREACHES YET — CLAIM #1</li>' :
+        '<li class="attract-row"><span>#1</span><span>ABC</span><span>R4</span><span>1000000</span></li>'.repeat(rows);
+      if (rows) list.firstChild.classList.add('is-first');
+      const rect = board.getBoundingClientRect();
+      const arena = canvas.getBoundingClientRect();
+      if (!rect.width || !arena.width || board.scrollWidth > board.clientWidth) errors.push(`${rows}: hidden or overflowing`);
+      for (const x of [110, 1170]) {
+        for (const y of [140, 620]) {
+          const cx = arena.left + canvas.clientLeft + x * canvas.clientWidth / 1280;
+          const cy = arena.top + canvas.clientTop + y * canvas.clientHeight / 720;
+          const pad = 50 * canvas.clientWidth / 1280 + 5;
+          if (cx + pad > rect.left && cx - pad < rect.right && cy + pad > rect.top && cy - pad < rect.bottom) {
+            errors.push(`${rows} rows: overlaps (${x},${y})`);
+          }
+        }
+      }
+    }
+    result.textContent = errors.length ? `FAIL: ${errors.join('; ')}` : 'PASS: all 24 marker checks';
+    if (errors.length) throw new Error(result.textContent);
+  });
+</script>

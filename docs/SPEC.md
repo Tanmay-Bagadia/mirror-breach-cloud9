@@ -57,6 +57,7 @@
 ## 6. Booth UX, 10-Foot Readability & Viral Proof
 - **Zero-Modal Instant Restart:** `R` resets the run in `< 50ms` except while typing. Top 5 results focus initials automatically so `R` enters a letter. Gamepad `Y`/`Start` still restarts, and focus alone does not extend proof idle time.
 - **Attract Mode:** The `12s` idle timeout never interrupts live play. An abandoned round expires at `15s`, then the proof card returns to the AI demo and Top 5 leaderboard after `40s` idle.
+  - At `1366×768`, the compact Top 5 sits midway down the right edge, clear of all four spawn and exit markers.
 - **10-Foot HUD:** Top bar occupies `>= 12%` viewport height with `>= 48px` timer/score typography and a live `YOU vs #1 BOOTH` pace bar.
 - **End-of-Run Viral Proof Card:** Displays exact delta to the next leaderboard rank (*"Only 420 pts behind #3!"*), a 1-click spoiler-free 5-line emoji **Run-Story Grid** (encoding round clears, grazes, and time), and a dynamically generated **QR Code** (using a tiny zero-dep JS QR encoder) encoding the player's result card URL.
 
