@@ -45,10 +45,9 @@ export class HudOverlay {
     this.topBar.className = 'hud-topbar';
     this.topBar.innerHTML = `
       <div class="hud-left">
-        <div class="hud-title">MIRROR BREACH <span class="hud-gamepad" hidden>GAMEPAD READY</span></div>
+        <div class="hud-title">MIRROR BREACH <span class="hud-agent-tag" hidden>AGENT: ---</span> <span class="hud-gamepad" hidden>GAMEPAD READY</span></div>
         <div class="hud-meta-row">
           <span class="hud-round-meta">ROUND 1/${TOTAL_ROUNDS}</span>
-          <span class="hud-agent-tag" hidden>AGENT: ---</span>
           <button type="button" class="hud-mute-btn" aria-label="Toggle audio mute">
             <span class="hud-mute-dot"></span>
             <span class="hud-mute-text">AUDIO ON</span>

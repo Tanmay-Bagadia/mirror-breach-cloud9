@@ -1673,8 +1673,14 @@ describe('QR sizing stability, proof card validation, and HUD messaging', () => 
       expect(proofBoardList.children[0]?.textContent).toBe(EMPTY_LEADERBOARD_TEXT);
       expect(dom.byClass.get('.hud-agent-tag')?.hidden).toBe(true);
       hud.update(makeSnapshot({ phase: 'playing', bankedScore: 2400 }), [], false, false, false, 'ACE');
-      expect(dom.byClass.get('.hud-agent-tag')?.hidden).toBe(false);
-      expect(dom.byClass.get('.hud-agent-tag')?.textContent).toBe('AGENT: ACE');
+      const agentTag = dom.byClass.get('.hud-agent-tag')!;
+      expect(agentTag.hidden).toBe(false);
+      expect(agentTag.textContent).toBe('AGENT: ACE');
+      const topBarHtml = dom.byClass.get('.hud-topbar')?.innerHTML ?? '';
+      const metaStart = topBarHtml.indexOf('hud-meta-row');
+      const agentPos = topBarHtml.indexOf('hud-agent-tag');
+      expect(agentPos).toBeGreaterThan(topBarHtml.indexOf('hud-title'));
+      expect(agentPos).toBeLessThan(metaStart);
 
       // Dash cooldown gauge reflects active dash and cooldown charge progress.
       const dashFill = dom.byClass.get('.hud-dash-fill')!;

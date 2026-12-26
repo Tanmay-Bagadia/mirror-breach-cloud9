@@ -172,11 +172,12 @@ body {
   font-family: var(--mb-mono);
   font-size: 12px;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
   color: var(--mb-blue-dark);
   background-color: var(--mb-paper);
   border: 2px solid var(--mb-blue);
-  padding: 2px 8px;
+  padding: 2px 7px;
   white-space: nowrap;
 }
 
